@@ -36,12 +36,13 @@ const EL = {
   S:{c:0xf2d24b,r:.38}, B:{c:0xf2a0a0,r:.3}, Co:{c:0xf090a0,r:.44}, Pt:{c:0xc9cfdc,r:.46}, M:{c:0xc99a6b,r:.44},
   X:{c:0x9aa7b5,r:.34},
   La:{c:0xe8675a,r:.33,lab:'a'}, Lb:{c:0x5b9bff,r:.33,lab:'b'}, Lc:{c:0x4fcf7a,r:.33,lab:'c'}, Ld:{c:0xf2c94c,r:.33,lab:'d'},
-  bb:{c:0x6f7c8a,r:.17}, LP:{c:0x9fd4ff,r:.2}
+  bb:{c:0x6f7c8a,r:.17}, LP:{c:0x9fd4ff,r:.2},
+  G:{c:0xa98bf0,r:.46}   // the rest of a larger molecule (a ring, say) drawn as one ball; each one carries its own label
 };
 const NAME = {H:'H', C:'C', N:'N', O:'O', F:'F', Cl:'Cl', Br:'Br', I:'I', Si:'Si', P:'P', S:'S', B:'B', Co:'Co', Pt:'Pt', M:'M', X:'X',
-  La:'ligand a', Lb:'ligand b', Lc:'ligand c', Ld:'ligand d', bb:'chelate backbone', LP:'lone pair'};
+  La:'ligand a', Lb:'ligand b', Lc:'ligand c', Ld:'ligand d', bb:'chelate backbone', LP:'lone pair', G:'rest of the molecule'};
 const COV = {H:.31, C:.76, N:.71, O:.66, F:.57, Cl:1.02, Br:1.2, I:1.39, Si:1.11, P:1.07, S:1.05, B:.84, Co:1.26, Pt:1.36, M:1.3, X:.9,
-  La:.75, Lb:.75, Lc:.75, Ld:.75, bb:.7, LP:.3};
+  La:.75, Lb:.75, Lc:.75, Ld:.75, bb:.7, LP:.3, G:.85};
 const BL = {'C-H':1.09, 'C-C':1.54, 'C-O':1.43, 'C=O':1.21, 'O-H':.96, 'C-N':1.47, 'N-H':1.01, 'C-F':1.35, 'C-Cl':1.77, 'C-Br':1.94,
   'C-I':2.14, 'Si-H':1.48, 'Si-F':1.59, 'Si-Cl':2.05, 'Si-Br':2.21, 'Si-C':1.87, 'S-C':1.81, 'S=O':1.49, 'P-C':1.85, 'P-H':1.42, 'C=C':1.31};
 function bondLen(a, b, dbl){
@@ -73,7 +74,7 @@ function placeKids(node, idx, pos, u, w, out){
 }
 function grow(node, pos, u, w, out, parent){
   const idx = out.atoms.length;
-  out.atoms.push([node.el, pos]);
+  out.atoms.push(node.lab ? [node.el, pos, node.lab] : [node.el, pos]);
   if (node.id) out.ids[node.id] = idx;
   if (parent != null) out.bonds.push([parent, idx, node.dbl ? 2 : 1]);
   placeKids(node, idx, pos, u, w, out);
@@ -127,7 +128,7 @@ function make(def){
   if (def.atoms) return def;
   const b = def.build();
   const c = mul(b.atoms.reduce((s,a) => add(s, a[1]), [0,0,0]), 1/b.atoms.length);
-  def.atoms = b.atoms.map(([el,p]) => ({el, p:sub(p, c)}));
+  def.atoms = b.atoms.map(([el,p,lab]) => lab ? {el, p:sub(p, c), lab} : {el, p:sub(p, c)});
   def.bonds = b.bonds || autoBonds(def.atoms);
   def.ids = b.ids || {};
   def.halves = b.halves || null;
@@ -137,7 +138,7 @@ const ix = (m, k) => typeof k === 'number' ? k : m.ids[k];
 function mirrorMol(m, n=[1,0,0]){
   make(m);
   const R = reflM(n);
-  return Object.assign({}, m, {atoms:m.atoms.map(a => ({el:a.el, p:ap(R, a.p)})), sym:null, mirrorOf:m, rsCache:null});
+  return Object.assign({}, m, {atoms:m.atoms.map(a => Object.assign({}, a, {p:ap(R, a.p)})), sym:null, mirrorOf:m, rsCache:null});
 }
 function withAtoms(m, atoms){ return Object.assign({}, m, {atoms, sym:null}); }
 // CIP label from geometry: prio = four atoms (ids or indices), highest priority first
@@ -372,7 +373,7 @@ function viewer({view, canvas, labelsEl, padEl}){
     groups = (sc.mols || []).map(e => { const g = molGroup(e); world.add(g); return g; });
     (sc.halos || []).forEach(h => addHalo(h.mol || 0, h.idx, h.color, h.scale));
     (sc.tags || []).forEach(t => addLabel(t.html, {mol:t.mol || 0, idx:t.idx, cls:'tag ' + (t.cls || ''), color:t.color, off:t.off}));
-    groups.forEach((g, k) => { const m = g.userData.m; if (sc.ligLabels !== false) m.atoms.forEach((a, i) => { if (EL[a.el].lab) addLabel(EL[a.el].lab, {mol:k, idx:i, cls:'lig'}); }); });
+    groups.forEach((g, k) => { const m = g.userData.m; if (sc.ligLabels !== false) m.atoms.forEach((a, i) => { const t = a.lab || EL[a.el].lab; if (t) addLabel(t, {mol:k, idx:i, cls:'lig' + (a.lab ? ' grp' : '')}); }); });
     (sc.notes || []).forEach(n => addLabel(n.html, {pos:n.pos, cls:'note ' + (n.cls || '')}));
     if (sc.mirror) drawMirror(sc.mirror);
     const rad = sc.mols && sc.mols[0] ? radiusOf(sc.mols[0].m) + .3 : 2.5;

@@ -83,6 +83,7 @@ function supOp(st, redraw){
 // buttons for a step that shows a mirror pair: o.auto adds the automatic "Try to superimpose" button
 function superOps(st, redraw, o={auto:true}){
   const on = !!(st.hand && st.pair);
+  if (on && R3 && R3.group(0)){ const key = molKey(R3.group(0).userData.m); if (st.hkey !== key){ st.hkey = key; st.hq = null; st.over = false; } }
   const ops = o.auto ? [supOp(st, redraw)] : [];
   ops.push({label:'Turn it yourself', pressed:on, disabled:!st.pair, run:() => { st.hand = !on; st.sup = false; redraw(); }});
   if (on){
@@ -98,8 +99,6 @@ const molKey = m => m.atoms.slice(0, 4).map(a => a.el + a.p.map(x => x.toFixed(2
 function handStart(st){
   if (!R3 || !st.hand || !st.pair) return;
   const g0 = R3.group(0), g1 = R3.group(1); if (!g0 || !g1) return;
-  const key = molKey(g0.userData.m);
-  if (st.hkey !== key){ st.hkey = key; st.hq = null; st.over = false; }
   st.home1 = g1.position.toArray(); HS = st;
   if (st.hq) g1.quaternion.fromArray(st.hq);
   if (st.over) g1.position.copy(g0.position);
@@ -697,7 +696,193 @@ function polClick(e){
   } else if (b.dataset.pol === 'show'){ P.show = !P.show; polUpdate(); b.setAttribute('aria-pressed', String(P.show)); }
 }
 
-/* ---------- steps 11–13: complexes ---------- */
+/* ---------- part C helpers ---------- */
+const prioTags = (m, k=0) => m.centers[0].prio.map((id, n) => ({mol:k, idx:ix(m, id), html:String(n + 1), cls:'prio'}));
+// the enantiomer with the requested label at its first stereocentre
+const enantiomer = (m, lab) => rsName(m)[0] === lab ? m : mirrorMol(m);
+// view straight down the bond from the lowest-priority group to the stereocentre, so that group points away
+function lookLowestBack(m){ const c = m.centers[0], C2 = m.atoms[ix(m, c.c)].p, P4 = m.atoms[ix(m, c.prio[3])].p; R3 && R3.lookFrom(sub(C2, P4)); }
+// turn a molecule so that it is in Fischer orientation: stereocentre at the origin, top and bottom groups going back,
+// the two side groups coming towards a viewer on the −y axis
+function fischerOf(m, top, bot){
+  const c = m.atoms[ix(m, m.centers[0].c)].p, t = unit(sub(m.atoms[ix(m, top)].p, c)), b = unit(sub(m.atoms[ix(m, bot)].p, c));
+  const back = unit(add(t, b)); let up = sub(t, b); up = unit(sub(up, mul(back, dot(up, back)))); const right = cross(back, up);
+  return withAtoms(m, m.atoms.map(a => { const d = sub(a.p, c); return Object.assign({}, a, {p:[dot(d, right), dot(d, back), dot(d, up)]}); }));
+}
+// keto ⇌ enol. t = 0: the keto form; 0.5: the enol (the C–H carbon is flat and the H sits on O); 1: the keto form again with
+// the H on the opposite face, which is the mirror image at that carbon. The groups swing as in pyramidal inversion.
+function tautomer(m, sp, t){
+  const ci = ix(m, sp.c), hi = ix(m, sp.h), coi = ix(m, sp.co), oi = ix(m, sp.o), c = m.atoms[ci].p, hd = len(sub(m.atoms[hi].p, c)), n = unit(sub(m.atoms[hi].p, c));
+  const swing = tt => {
+    const atoms = m.atoms.map(a => Object.assign({}, a, {p:a.p.slice()}));
+    neighbours(m, ci).forEach(({j}) => {
+      if (j === hi) return;
+      const d = unit(sub(m.atoms[j].p, c)), d2 = sub(d, mul(n, 2*dot(d, n))), th = Math.acos(Math.max(-1, Math.min(1, dot(d, d2))));
+      if (th < 1e-6) return;
+      const R = rotM(cross(d, d2), th*tt);
+      subtree(m, j, ci).forEach(k => { atoms[k].p = add(c, ap(R, sub(m.atoms[k].p, c))); });
+    });
+    return atoms;
+  };
+  // in the enol the C=O group lies in the plane of the flat carbon: find the twist about the C–C(O) bond that puts O there
+  const mid = swing(.5), ax = unit(sub(mid[coi].p, c)), w0 = sub(mid[oi].p, mid[coi].p);
+  let phi = 0, best = 1e9;
+  for (let k=-180; k<180; k++){ const f = Math.abs(dot(ap(rotM(ax, k*DEG), w0), n)); if (f < best - 1e-9 || (Math.abs(f - best) < 1e-6 && Math.abs(k) < Math.abs(phi))){ best = f; phi = k; } }
+  const atoms = swing(t), tw = phi*DEG*Math.sin(Math.PI*t), axT = unit(sub(atoms[coi].p, c)), Rt = rotM(axT, tw), co = atoms[coi].p;
+  subtree(m, coi, ci).forEach(k => { atoms[k].p = add(co, ap(Rt, sub(atoms[k].p, co))); });
+  // the moving H: from C to O (enol O–H, pointing away from the C=C) and back to C on the face chosen by t
+  const Om = add(mid[coi].p, ap(rotM(ax, phi*DEG), w0)), u = unit(sub(mid[coi].p, Om)), v0 = sub(c, mid[coi].p), v = unit(sub(v0, mul(u, dot(v0, u))));
+  const hEnol = add(Om, mul(add(mul(u, Math.cos(110*DEG)), mul(v, -Math.sin(110*DEG))), .97));
+  const hStart = m.atoms[hi].p, hEnd = add(c, mul(n, -hd)), lerp = (a, b, f) => add(a, mul(sub(b, a), f));
+  atoms[hi].p = t <= .5 ? lerp(hStart, hEnol, t/.5) : lerp(hEnol, hEnd, (t - .5)/.5);
+  const enol = t > .3 && t < .7, bonds = [];
+  m.bonds.forEach(([i, j, o]) => {
+    const has = (a, b) => (i === a && j === b) || (i === b && j === a);
+    if (has(ci, hi)){ if (t < .2 || t > .8) bonds.push([i, j, o]); return; }
+    if (has(ci, coi)) bonds.push([i, j, enol ? 2 : 1]);
+    else if (has(coi, oi)) bonds.push([i, j, enol ? 1 : 2]);
+    else bonds.push([i, j, o]);
+  });
+  if (t > .35 && t < .65) bonds.push([oi, hi, 1]);
+  return Object.assign(withAtoms(m, atoms), {bonds});
+}
+// a keto/enol controller shared by steps 14 and 15
+function tautCtl(st, redraw){
+  const m = st.cur, sp = m.taut;
+  return {
+    toEnol(){
+      if (!R3 || st.busy || st.at !== 'keto') return; st.busy = true; R3.setItems([]);
+      R3.animate(1800, t => R3.updateMol(0, tautomer(m, sp, .5*t)), () => { st.at = 'enol'; st.busy = false; redraw(); });
+    },
+    toKeto(face){        // face: +1 puts the H back on the other face, −1 on the face it came from
+      if (!R3 || st.busy || st.at !== 'enol') return; st.busy = true;
+      R3.animate(1800, t => R3.updateMol(0, tautomer(m, sp, .5 + .5*face*t)), () => {
+        st.cur = Object.assign(tautomer(m, sp, face > 0 ? 1 : 0), {bonds:m.bonds}); st.at = 'keto'; st.busy = false; st.last = face; redraw();
+      });
+    }
+  };
+}
+// the molecule as the stage shows it: the keto form, or the enol (flat, no stereocentre)
+function tautShown(st){ return st.at === 'enol' ? Object.assign(tautomer(st.cur, st.cur.taut, .5), {centers:[]}) : st.cur; }
+function tautScene(st, extra={}){
+  const m = tautShown(st), hi = ix(m, m.taut.h);
+  const sc = single(m, Object.assign({rs:true, halos:false}, extra));
+  sc.halos = [...(st.at === 'keto' ? halosFor(m, 0) : []), {mol:0, idx:hi, color:0x7fb8ff, scale:2.1}];
+  return sc;
+}
+
+/* ---------- step 11: R and S in full ---------- */
+const C1 = {k:'chfclbr', lab:'R', prio:true};
+const C1LIST = [['chfclbr','CHFClBr'], ['butanol','Butan-2-ol'], ['glyceraldehyde','Glyceraldehyde'], ['alanine','Alanine'], ['cysteine','Cysteine']];
+const C1NOTE = {
+  chfclbr:'<b>Rule 1, atomic number.</b> All four atoms on C are different: Br (35) &gt; Cl (17) &gt; F (9) &gt; H (1).',
+  butanol:'<b>Rule 2, first point of difference.</b> CH<sub>2</sub>CH<sub>3</sub> and CH<sub>3</sub> both start with C. Their next atoms are (C, H, H) and (H, H, H): the first C wins, so ethyl ranks above methyl.',
+  glyceraldehyde:'<b>Rule 3, multiple bonds.</b> CHO and CH<sub>2</sub>OH both start with C. C=O counts as two O, so CHO carries (O, O, H) and beats CH<sub>2</sub>OH with (O, H, H).',
+  alanine:'NH<sub>2</sub> (N, 7) is 1. COOH carries (O, O, O) and CH<sub>3</sub> carries (H, H, H), so COOH is 2 and CH<sub>3</sub> is 3.',
+  cysteine:'<b>One heavy atom beats several lighter ones.</b> CH<sub>2</sub>SH carries (S, H, H) and COOH carries (O, O, O). Compare the highest atoms first: S (16) beats O (8), so CH<sub>2</sub>SH outranks COOH.'
+};
+function c1draw(){
+  const m = enantiomer(M[C1.k], C1.lab);
+  show(single(m, {rs:true, tags:C1.prio ? prioTags(m) : []}));
+  setName(m, `(${C1.lab})-${plain(m.name)}`);
+  setCaption(C1NOTE[C1.k]);
+  setOps([...C1LIST.map(([k, lab]) => ({label:lab, pressed:C1.k === k, run:() => { C1.k = k; c1draw(); }})), '|',
+    {label:'R form', pressed:C1.lab === 'R', run:() => { C1.lab = 'R'; c1draw(); }},
+    {label:'S form', pressed:C1.lab === 'S', run:() => { C1.lab = 'S'; c1draw(); }},
+    {label:'Priorities 1–4', pressed:C1.prio, run:() => { C1.prio = !C1.prio; c1draw(); }},
+    {label:'View with 4 at the back', run:() => { lookLowestBack(m); setCaption(`Group 4 now points straight away from you. Follow 1 → 2 → 3: <b>${C1.lab === 'R' ? 'clockwise, so R' : 'anticlockwise, so S'}</b>.`); }}]);
+}
+
+/* ---------- step 12: D and L ---------- */
+const C2 = {k:'glyD', rs:false};
+const C2LIST = {
+  glyD:{m:'glyceraldehyde', top:'c1', bot:'c3', het:'o', want:'D', title:'D-Glyceraldehyde'},
+  glyL:{m:'glyceraldehyde', top:'c1', bot:'c3', het:'o', want:'L', title:'L-Glyceraldehyde'},
+  alaL:{m:'alanine', top:'c1', bot:'c3', het:'n', want:'L', title:'L-Alanine'},
+  cysL:{m:'cysteine', top:'c1', bot:'c3', het:'n', want:'L', title:'L-Cysteine'}
+};
+const dlTxt = s => s.replace(/^([DL])-/, (x, l) => `<span class="sc">${l.toLowerCase()}</span>-`);
+const dlOf = (mF, het) => mF.atoms[ix(mF, het)].p[0] > 0 ? 'D' : 'L';
+function dlForm(d){ const base = M[d.m]; let f = fischerOf(base, d.top, d.bot); if (dlOf(f, d.het) !== d.want) f = fischerOf(mirrorMol(base), d.top, d.bot); return f; }
+function c2draw(){
+  const d = C2LIST[C2.k], m = dlForm(d), rs = rsName(m)[0];
+  show(Object.assign(single(m, {rs:C2.rs, view:[-Math.PI/2 + .6, 1.25]}), {ext:2.4}));
+  setName(m, dlTxt(d.title));
+  const het = d.het === 'o' ? 'OH' : 'NH<sub>2</sub>';
+  setCaption(`Top: ${d.m === 'glyceraldehyde' ? 'CHO' : 'COOH'}; bottom: ${d.m === 'glyceraldehyde' ? 'CH<sub>2</sub>OH' : d.m === 'alanine' ? 'CH<sub>3</sub>' : 'CH<sub>2</sub>SH'}. ${het} is on the <b>${d.want === 'D' ? 'right: D' : 'left: L'}</b>. ${C2.rs ? `By CIP this is <b>(${rs})</b>.` : '<span class="note">Press <b>Fischer view</b>, then <b>Show R/S</b>.</span>'}`);
+  setOps([...Object.entries(C2LIST).map(([k, v]) => ({label:dlTxt(v.title), pressed:C2.k === k, run:() => { C2.k = k; c2draw(); }})), '|',
+    {label:'Fischer view', run:() => { R3 && R3.lookFrom([0,-1,0]); setCaption(`Fischer view: the vertical bonds go back into the screen and the horizontal bonds come towards you. ${het} is on the <b>${d.want === 'D' ? 'right, so D' : 'left, so L'}</b>.`); }},
+    {label:'Show R/S', pressed:C2.rs, run:() => { C2.rs = !C2.rs; c2draw(); }}]);
+}
+
+/* ---------- step 13: one enantiomer works, the other does not ---------- */
+const C3 = {k:'ibuprofen', pair:true, sym:false};
+const C3LIST = {
+  ibuprofen:{act:'S', left:'(S): pain relief', right:'(R): ~100× weaker', note:'(S)-Ibuprofen fits the COX enzymes that make prostaglandins; (R) barely does. The racemate is still sold because the body slowly converts much of the (R) form into (S).'},
+  albuterol:{act:'R', left:'(R): opens airways', right:'(S): ~100× weaker', note:'(R)-Salbutamol (levalbuterol) binds the β<sub>2</sub> receptor in the airways and relieves asthma; the (S) form binds about 100 times less strongly. Here R is the active one.'},
+  ldopa:{act:'S', left:'L-(S): Parkinson’s drug', right:'D-(R): no benefit', note:'L-DOPA, (S), is carried into the brain and turned into dopamine. D-DOPA is not, and the racemate gave more side effects. Pure L-DOPA was the first drug made industrially by asymmetric catalysis (Knowles, Nobel Prize 2001).'},
+  penicillamine:{act:'S', left:'D-(S): the drug', right:'L-(R): toxic', note:'D-Penicillamine, (S), binds copper and is used for Wilson’s disease. L-Penicillamine, (R), is toxic because it interferes with vitamin B<sub>6</sub>.'},
+  carvone:{act:'R', left:'(R): spearmint', right:'(S): caraway', note:'Our smell receptors are chiral too: (R)-carvone smells of spearmint and (S)-carvone of caraway (rye bread). The two balls are the two halves of the six-membered ring.'}
+};
+function c3draw(){
+  C3.sup = false;
+  const d = C3LIST[C3.k], a = enantiomer(M[C3.k], d.act), b = mirrorMol(a);
+  show(C3.pair ? pair(a, {img:b, rs:true, sym:C3.sym, left:d.left, right:d.right}) : single(a, {rs:true, sym:C3.sym}));
+  setName(a);
+  setCaption(C3.sym ? symCaption(a) : d.note + (M[C3.k].atoms.some(x => x.el === 'G') ? ' <span class="note">Purple balls stand for larger parts of the molecule, such as a ring.</span>' : ''));
+  setOps([...Object.keys(C3LIST).map(k => ({label:plain(M[k].name).replace(/ \(.*\)$/, ''), pressed:C3.k === k, run:() => { C3.k = k; c3draw(); }})), '|',
+    {label:'Mirror image', pressed:C3.pair, run:() => { C3.pair = !C3.pair; c3draw(); }},
+    ...superOps(C3, c3draw),
+    {label:'Symmetry elements', pressed:C3.sym, run:() => { C3.sym = !C3.sym; c3draw(); }}]);
+}
+
+/* ---------- step 14: tautomerism ---------- */
+const C4 = {k:'acetone', cur:null, at:'keto', busy:false, last:0};
+function c4set(k){ C4.k = k; C4.cur = k === 'acetone' ? M.acetone : enantiomer(M.methylbutanal, 'R'); C4.at = 'keto'; C4.last = 0; }
+function c4draw(){
+  if (!C4.cur) c4set(C4.k);
+  const ctl = tautCtl(C4, c4draw), m = tautShown(C4), ac = C4.k === 'acetone';
+  show(tautScene(C4)); setName(m, ac ? (C4.at === 'enol' ? 'Prop-1-en-2-ol (the enol of acetone)' : 'Acetone (keto form)') : C4.at === 'enol' ? '2-Methylbut-1-en-1-ol (the enol)' : `(${rsName(m)[0]})-2-Methylbutanal`);
+  let cap;
+  if (ac) cap = C4.at === 'keto' ? 'The <b>keto</b> form: C=O, with a C–H next to it (blue). Press <b>Keto → enol</b>.' : 'The <b>enol</b>: the blue H has moved to O, the C=O has become C–O–H, and the C–C has become C=C. Only about one acetone molecule in 10<sup>8</sup> is in this form at any moment.';
+  else cap = C4.at === 'enol' ? 'In the <b>enol</b> the old stereocentre is flat (sp<sup>2</sup>) and has no configuration. When the H comes back it can add to either face: press <b>Enol → keto</b> a few times.'
+    : C4.last ? `The H came back on the <b>${C4.last > 0 ? 'opposite' : 'same'}</b> face: now <b>(${rsName(m)[0]})</b>. Each return is a 50:50 choice, so the sample ends up racemic.` : 'The stereocentre (gold) carries the blue H next to C=O. Press <b>Keto → enol</b>.';
+  setCaption(cap);
+  setOps([{label:'Acetone', pressed:ac, run:() => { c4set('acetone'); c4draw(); }},
+    {label:'2-Methylbutanal', pressed:!ac, run:() => { c4set('methylbutanal'); c4draw(); }}, '|',
+    {label:'Keto → enol', disabled:C4.at !== 'keto', run:ctl.toEnol},
+    {label:'Enol → keto', disabled:C4.at !== 'enol', run:() => ctl.toKeto(ac ? -1 : (Math.random() < .5 ? 1 : -1))}]);
+}
+
+/* ---------- step 15: thalidomide ---------- */
+const C5 = {lab:'R', cur:null, at:'keto', busy:false, last:0, pair:false, sup:false};
+function c5set(lab){ C5.lab = lab; C5.cur = enantiomer(M.thalidomide, lab); C5.at = 'keto'; C5.last = 0; }
+function c5draw(){
+  C5.sup = false;
+  if (!C5.cur) c5set(C5.lab);
+  const ctl = tautCtl(C5, c5draw), m = tautShown(C5), lab = C5.at === 'keto' ? rsName(m)[0] : null;
+  if (C5.pair && C5.at === 'keto') show(pair(m, {rs:true, halos:false, left:`(${lab})`, right:`(${lab === 'R' ? 'S' : 'R'})`}));
+  else show(tautScene(C5));
+  setName(m, lab ? `(${lab})-Thalidomide` : 'Thalidomide, enol form');
+  const what = l => l === 'R' ? 'the sedative' : 'linked to birth defects';
+  setCaption(C5.at === 'enol' ? 'The <b>enol</b>: the H on the stereocentre (blue) has moved onto the ring C=O, so that carbon is flat. Press <b>Enol → keto</b>: the H returns to either face at random.'
+    : C5.last ? `The H returned on the ${C5.last > 0 ? 'opposite' : 'same'} face: this is now <b>(${lab})-thalidomide</b>, ${what(lab)}. In the body this happens within hours, so a dose of pure (R) soon contains (S).`
+    : `<b>(${lab})-Thalidomide</b>, ${what(lab)}. The stereocentre (gold) carries an acidic H (blue) next to a C=O, so it can tautomerize. <span class="note">Purple balls: the phthalimide ring and the rest of the glutarimide ring.</span>`);
+  setOps([{label:'(R)-Thalidomide', pressed:C5.at === 'keto' && lab === 'R' && !C5.last, run:() => { c5set('R'); c5draw(); }},
+    {label:'(S)-Thalidomide', pressed:C5.at === 'keto' && lab === 'S' && !C5.last, run:() => { c5set('S'); c5draw(); }}, '|',
+    {label:'Keto → enol', disabled:C5.at !== 'keto' || C5.pair, run:ctl.toEnol},
+    {label:'Enol → keto', disabled:C5.at !== 'enol', run:() => ctl.toKeto(Math.random() < .5 ? 1 : -1)}, '|',
+    {label:'Mirror image', pressed:C5.pair, disabled:C5.at !== 'keto', run:() => { C5.pair = !C5.pair; c5draw(); }},
+    ...(C5.at === 'keto' ? superOps(C5, c5draw) : [])]);
+}
+// a Fischer projection: a cross with the stereocentre at the crossing
+function fischerSVG(top, bot, left, right, cap, hl){
+  const t = (x, y, s, a) => `<text x="${x}" y="${y}" text-anchor="${a || 'middle'}"${hl === s ? ' class="hl"' : ''}>${s}</text>`;
+  return `<figure><svg viewBox="0 0 160 150" role="img" aria-label="Fischer projection of ${plain(cap)}"><line class="ln" x1="80" y1="30" x2="80" y2="120"/><line class="ln" x1="34" y1="75" x2="126" y2="75"/>
+    ${t(80, 22, top)}${t(80, 140, bot)}${t(28, 80, left, 'end')}${t(132, 80, right, 'start')}</svg><figcaption>${cap}</figcaption></figure>`;
+}
+
+/* ---------- steps 16–18: complexes ---------- */
 function complexStep(st, list, notes){
   return function draw(){
     st.sup = false;
@@ -728,7 +913,7 @@ const s13draw = complexStep(S13, [['coen3','Δ-[Co(en)<sub>3</sub>]<sup>3+</sup>
   cisCoen2:'The two Cl ligands are cis (90° apart). H atoms are hidden for clarity.', transCoen2:'The two Cl ligands are trans (180° apart). H atoms are hidden for clarity.',
   octAllCis:'Each identical pair of ligands is cis.', octTransA:'The two <i>a</i> ligands are trans; <i>b</i> and <i>c</i> pairs are cis.'});
 
-/* ---------- step 14: summary ---------- */
+/* ---------- step 19: summary ---------- */
 const S14 = {k:'coen3'};
 function s14draw(){ const m = M.coen3; show(pair(m, {halos:false, left:'Δ', right:'Λ'})); setName({name:'Δ- and Λ-[Co(en)<sub>3</sub>]<sup>3+</sup>', formula:'a chiral complex with no carbon stereocentre', atoms:m.atoms}); setCaption('Mirror images that no rotation can superimpose: the definition of chirality, whatever the element.'); setOps([]); }
 
@@ -762,7 +947,7 @@ const STEPS = [
     <tr><td>S in a sulfoxide</td><td>CH<sub>3</sub>S(O)CH<sub>2</sub>CH<sub>3</sub></td><td>≈ 150–170 kJ mol<sup>−1</sup></td><td class="y">Yes</td></tr></table></div>
   <div class="try"><b class="t">Try it</b>Choose an element in the 3D view. For <b>Nitrogen</b>, press <b>Invert N</b> and watch the R/S label switch: inversion turns the amine into its own enantiomer. Try <b>Invert P</b> too; the animation is the same, but in reality it would take years.</div>
   <p>These are not curiosities. Chiral phosphines such as DIPAMP, with P stereocentres, made the first industrial asymmetric synthesis possible (of the Parkinson's drug L-DOPA; Nobel Prize 2001). The heartburn drug esomeprazole is a single enantiomer of omeprazole whose only stereocentre is a sulfoxide sulfur.</p>
-  <div class="callout">An amine nitrogen <i>can</i> be held as a stable stereocentre if inversion is blocked: in a rigid ring system (Tröger's base, resolved in 1944) or by making it a quaternary ammonium ion. And metals can be stereocentres too: Alfred Werner resolved a chiral complex with no carbon at all in 1914 (step 13).</div>`},
+  <div class="callout">An amine nitrogen <i>can</i> be held as a stable stereocentre if inversion is blocked: in a rigid ring system (Tröger's base, resolved in 1944) or by making it a quaternary ammonium ion. And metals can be stereocentres too: Alfred Werner resolved a chiral complex with no carbon at all in 1914 (step 18).</div>`},
 
  {part:'A · Concepts', short:'Geometry', eyebrow:'Step 3 · Geometry at the centre', title:'What geometry makes a stereocentre?', enter:s3draw, html:() => `
   <p>An atom is a stereocentre if swapping two of its groups gives a different stereoisomer. That can only happen if no mirror plane passes through the atom and its groups. The geometry decides whether such a plane is unavoidable.</p>
@@ -773,7 +958,7 @@ const STEPS = [
     <tr><td>Tetrahedral, X<i>a</i><sub>2</sub><i>bc</i></td><td>4</td><td class="n">No. The plane through X, <i>b</i> and <i>c</i> swaps the two <i>a</i> groups.</td></tr>
     <tr><td>Trigonal pyramidal, X<i>abc</i> + lone pair</td><td>4</td><td class="y">Yes, if inversion is slow (P, S; not N).</td></tr>
     <tr><td>Square planar, X<i>abcd</i></td><td>4</td><td class="n">No. The molecular plane is a mirror plane.</td></tr>
-    <tr><td>Octahedral</td><td>6</td><td class="y">Often: it depends on how the ligands are arranged (step 13).</td></tr></table></div>
+    <tr><td>Octahedral</td><td>6</td><td class="y">Often: it depends on how the ligands are arranged (step 18).</td></tr></table></div>
   <div class="callout"><strong>The rule:</strong> a single-atom stereocentre needs a <b>tetrahedral</b> arrangement of four electron domains carrying <b>four different groups</b>, counting a lone pair as a group. Four different groups alone are not enough: square-planar X<i>abcd</i> has them and is still achiral.</div>
   <div class="try"><b class="t">Try it</b>Step through the five shapes with <b>Symmetry elements</b> turned on. A shape with even one σ is achiral. Then turn on <b>Mirror image</b> for the tetrahedral X<i>abcd</i>: the image has <i>a</i>, <i>b</i> and <i>c</i> running the other way round.</div>
   <details class="q"><summary>Why do trigonal-planar centres matter for chemistry?</summary><p>A planar sp<sup>2</sup> carbon has two identical faces (or two mirror-image faces). When a reagent adds to a C=O or C=C group, it can approach from either face; with no chiral influence both happen equally, and a new stereocentre forms as a 50:50 (racemic) mixture.</p></details>`},
@@ -807,7 +992,7 @@ const STEPS = [
   <div class="tblwrap"><table class="tbl"><tr><th>Identical</th><th>Different</th></tr>
     <tr><td>Melting and boiling points, density, solubility, IR and NMR spectra, and rates of reaction with achiral reagents</td><td>The direction they rotate plane-polarized light (same size, opposite sign; step 10), and how they interact with other chiral things: enzymes, receptors, chiral catalysts and chiral chromatography columns</td></tr></table></div>
   <p>A 50:50 mixture of two enantiomers is a <b>racemic mixture</b> (written (±) or <i>rac</i>). It does not rotate polarized light, because the two rotations cancel.</p>
-  <div class="callout">Biology is chiral, so enantiomers can act very differently in the body. (R)-Carvone smells of spearmint and (S)-carvone of caraway. Only (S)-ibuprofen relieves pain, though the drug is sold as the racemate because the body converts (R) into (S). Thalidomide's (S) enantiomer caused birth defects; making only (R) would not have helped, because the two interconvert in the body.</div>`},
+  <div class="callout">Biology is chiral, so enantiomers can act very differently in the body. Part C covers the CIP rules in full, the older <span class="sc">d</span>/<span class="sc">l</span> labels, drugs where only one enantiomer works, and the thalidomide case study.</div>`},
 
  {part:'A · Concepts', short:'Several centres', eyebrow:'Step 6 · More than one stereocentre', title:'Do more stereocentres change chirality?', enter:s6draw, html:() => `
   <p>Chirality is a yes-or-no property: a molecule with three stereocentres is not “more chiral” than one with one. What extra stereocentres change is the <b>number of stereoisomers</b>. Each stereocentre can be R or S, so a molecule with <i>n</i> stereocentres has at most <b>2<sup><i>n</i></sup></b> stereoisomers.</p>
@@ -901,7 +1086,79 @@ const STEPS = [
   <details class="q"><summary>Why does a chiral sample rotate the plane?</summary><p>Plane-polarized light can be described as two circularly polarized beams, one twisting left and one right, added together. A chiral medium has slightly different refractive indices for the two, so one beam falls slightly behind the other, and their sum, still a plane wave, comes out turned. If the two are also absorbed differently, the effect is called <b>circular dichroism</b> (CD), widely used to study proteins and metal complexes.</p></details>
   <details class="q"><summary>The analyzer gives the same reading at α and α ± 180°. How do you tell them apart?</summary><p>Measure again at a different concentration or path length. Halving <i>c</i> halves the true rotation: +30° becomes +15°, whereas −150° would become −75°.</p></details>`},
 
- {part:'C · Transition-metal complexes', short:'Tetrahedral', eyebrow:'Step 11 · Complexes I', title:'Tetrahedral complexes', enter:s11draw, html:() => `
+ {part:'C · Configuration and biology', short:'R and S', eyebrow:'Step 11 · Naming configurations', title:'R and S: the CIP rules in full', enter:c1draw, html:() => `
+  <p>Two enantiomers have the same atoms joined in the same order, so their names need one extra label for the <b>configuration</b>: the actual 3D arrangement of the groups round each stereocentre. The modern labels, <b>R</b> and <b>S</b>, come from the rules of Robert Cahn, Christopher Ingold and Vladimir Prelog (the <b>CIP rules</b>, 1956–1966). They work for any stereocentre, not only carbon.</p>
+  <h3>Step 1: rank the four groups</h3>
+  <ol>
+    <li><b>Atomic number.</b> Look at the four atoms bonded directly to the stereocentre. The higher the atomic number, the higher the priority. A lone pair counts as lowest of all (atomic number 0). Isotopes are ranked by mass: D beats H.</li>
+    <li><b>First point of difference.</b> If two of those atoms are the same, list the three atoms attached to each, highest first, e.g. (O, H, H). Compare the lists item by item; the first difference decides. If they are still tied, move one bond further out along the highest-ranked branch.</li>
+    <li><b>Multiple bonds.</b> A double bond counts its partner twice, a triple bond three times. So –CH=O is treated as C carrying (O, O, H).</li>
+  </ol>
+  <h3>Step 2: look and trace</h3>
+  <p>Turn the molecule so that the lowest-priority group (4) points away from you. Trace 1 → 2 → 3. <b>Clockwise is R</b> (<i>rectus</i>, right); <b>anticlockwise is S</b> (<i>sinister</i>, left). If group 4 points towards you instead, read the direction and reverse it.</p>
+  <div class="try"><b class="t">Try it</b>Each molecule shows one of the rules (see the caption). With <b>Priorities 1–4</b> on, press <b>View with 4 at the back</b> and trace 1 → 2 → 3. Then switch between the <b>R form</b> and the <b>S form</b>.</div>
+  <div class="callout"><strong>R/S is not the sign of rotation.</strong> R and S come from a set of rules applied to the structure. Whether a sample turns polarized light clockwise (+) or anticlockwise (−) has to be measured (step 10). (S)-Alanine is (+), but (S)-lactic acid is (+) and its sodium salt is (−). Neither label predicts the other.</div>`},
+
+ {part:'C · Configuration and biology', short:'<span class="sc">d</span> and <span class="sc">l</span>', eyebrow:'Step 12 · The older labels', title:'<span class="sc">d</span> and <span class="sc">l</span>: where the older labels come from', enter:c2draw, html:() => `
+  <p>Long before the CIP rules, chemists needed a way to say which enantiomer was which. The labels still used for sugars and amino acids, <span class="sc">d</span> and <span class="sc">l</span>, come from this history.</p>
+  <h3>A guess, made in 1891 and checked in 1951</h3>
+  <ul>
+    <li><b>1891</b>: Emil Fischer, working out the structures of the sugars, invented a flat way to draw a stereocentre: the <b>Fischer projection</b>. He had no way to know the true 3D shape of any molecule, so he simply <i>assumed</i> that (+)-glucose had its last OH on the right.</li>
+    <li><b>1906</b>: M. A. Rosanoff proposed glyceraldehyde, the simplest chiral sugar, as the reference. The (+) enantiomer was defined as <span class="sc">d</span>-glyceraldehyde, with OH drawn on the right; (−) became <span class="sc">l</span>.</li>
+    <li>Every other sugar and amino acid was then related to glyceraldehyde by chemical reactions that do not touch the stereocentre: a sugar is <span class="sc">d</span> if its highest-numbered stereocentre matches <span class="sc">d</span>-glyceraldehyde.</li>
+    <li><b>1951</b>: Johannes Bijvoet used a special X-ray method (anomalous dispersion) on sodium rubidium tartrate and found the true 3D arrangement for the first time. Fischer's 50:50 guess had been right, so no structure in sixty years of chemistry had to be redrawn.</li>
+  </ul>
+  <h3>Reading a Fischer projection</h3>
+  <p>The stereocentre sits where the lines cross. <b>Vertical bonds go back</b> into the page and <b>horizontal bonds come out</b> towards you. The carbon chain runs vertically, with the most oxidized carbon (CHO or COOH) at the top. The molecule is <span class="sc">d</span> if the OH (or NH<sub>2</sub>) on the stereocentre is on the right, and <span class="sc">l</span> if it is on the left.</p>
+  <div class="fischer">${fischerSVG('CHO', 'CH₂OH', 'H', 'OH', '<span class="sc">d</span>-glyceraldehyde = (R)', 'OH')}${fischerSVG('CHO', 'CH₂OH', 'HO', 'H', '<span class="sc">l</span>-glyceraldehyde = (S)', 'HO')}${fischerSVG('COOH', 'CH₃', 'H₂N', 'H', '<span class="sc">l</span>-alanine = (S)', 'H₂N')}</div>
+  <div class="try"><b class="t">Try it</b>The 3D model is already in Fischer orientation. Press <b>Fischer view</b> to look at it the way the projection is drawn: the top and bottom groups lean away from you and the side groups lean towards you. Then turn on <b>Show R/S</b>.</div>
+  <h3><span class="sc">d</span>/<span class="sc">l</span> and R/S are different systems</h3>
+  <p><span class="sc">d</span>/<span class="sc">l</span> compares a molecule with glyceraldehyde; R/S ranks the groups on each stereocentre. They often line up but need not. Almost all amino acids in proteins are <span class="sc">l</span>, and most of them are (S). But <b><span class="sc">l</span>-cysteine is (R)</b>: its CH<sub>2</sub>SH group outranks COOH because S beats O, which swaps the CIP priorities without changing the 3D shape. Sugars in nature are mostly <span class="sc">d</span>.</p>
+  <p class="note">Small-capital <span class="sc">d</span> and <span class="sc">l</span> are not the same as lower-case <i>d</i> and <i>l</i>, an old way of writing (+) and (−). <span class="sc">d</span>-glyceraldehyde happens to be (+), but <span class="sc">d</span>-fructose is (−).</p>`},
+
+ {part:'C · Configuration and biology', short:'Biological activity', eyebrow:'Step 13 · Chirality in the body', title:'One enantiomer works, the other does not', enter:c3draw, html:() => `
+  <p>Enzymes, receptors and the proteins in our noses are built from <span class="sc">l</span>-amino acids, so they are chiral themselves. A chiral drug meets a chiral target, and its two enantiomers can behave as differently as a right hand in a right glove and in a left glove.</p>
+  <p>A simple picture is the <b>three-point contact model</b> (Easson and Stedman, 1933): if a drug must touch three particular sites on a protein at once, only one enantiomer can line up all three. Its mirror image can match at most two.</p>
+  <div class="try"><b class="t">Try it</b>Pick a compound: the more active enantiomer is on the left. Press <b>Turn it yourself</b>, slide the right-hand one over the left and try every orientation. You can never match more than three of the four groups on the stereocentre, just as the second enantiomer cannot fit the receptor.</div>
+  <div class="tblwrap"><table class="tbl"><tr><th>Compound</th><th>Active form</th><th>The other enantiomer</th></tr>
+    <tr><td>Salbutamol (albuterol), asthma</td><td><b>(R)</b>: relaxes the airways</td><td>(S): about 100× weaker</td></tr>
+    <tr><td>Carvone, a scent</td><td><b>(R)</b>: spearmint</td><td>(S): caraway</td></tr>
+    <tr><td>Ibuprofen, pain relief</td><td><b>(S)</b></td><td>(R): little activity, but partly converted to (S) in the body</td></tr>
+    <tr><td>Naproxen, pain relief</td><td><b>(S)</b>: sold as the single enantiomer</td><td>(R): linked to liver damage</td></tr>
+    <tr><td>DOPA, Parkinson's disease</td><td><b><span class="sc">l</span>, (S)</b>: becomes dopamine in the brain</td><td><span class="sc">d</span>, (R): no benefit, more side effects</td></tr>
+    <tr><td>Penicillamine, Wilson's disease</td><td><b><span class="sc">d</span>, (S)</b></td><td><span class="sc">l</span>, (R): toxic</td></tr>
+    <tr><td>Citalopram, depression</td><td><b>(S)</b>: escitalopram</td><td>(R): adds little</td></tr>
+    <tr><td>Methorphan</td><td>(+), dextromethorphan: a cough suppressant</td><td>(−), levomethorphan: a strong opioid</td></tr></table></div>
+  <p>So the active form can be R in one drug and S in another: the label comes from the CIP rules, not from biology. Since 1992 the US Food and Drug Administration has asked drug makers to test each enantiomer of a new chiral drug separately. Many drugs are now sold as single enantiomers.</p>`},
+
+ {part:'C · Configuration and biology', short:'Tautomerism', eyebrow:'Step 14 · When R and S interconvert', title:'Tautomerism: when R and S can interconvert', enter:c4draw, html:() => `
+  <p><b>Tautomers</b> are constitutional isomers that convert into each other rapidly, usually by moving one H atom and shifting a double bond. They are in equilibrium, so a sample of one tautomer always contains some of the other. Tautomerism is not resonance: the atoms really move, and each tautomer is a real molecule.</p>
+  <h3>Keto–enol tautomerism</h3>
+  <p>The most common case: a C=O group with a C–H on the carbon next to it (the <b>α-carbon</b>).</p>
+  <div class="formula">keto: H–C–C=O  ⇌  enol: C=C–O–H</div>
+  <p>The H moves from the α-carbon to the oxygen, the C=O becomes C–OH, and a C=C forms. For simple ketones and aldehydes the keto form is far more stable, but the switch happens all the time and is speeded up by traces of acid or base.</p>
+  <div class="try"><b class="t">Try it</b>With <b>Acetone</b>, press <b>Keto → enol</b> and watch the blue H move to O. Then choose <b>2-Methylbutanal</b>, whose α-carbon is a stereocentre.</div>
+  <h3>Why this scrambles a stereocentre</h3>
+  <p>In 2-methylbutanal the α-carbon carries H, CHO, CH<sub>3</sub> and CH<sub>2</sub>CH<sub>3</sub>: a stereocentre. In the enol that carbon is part of a C=C, so it is <b>trigonal planar</b> and has no configuration. When the H returns to make the keto form again, it can add to either face of the flat carbon with equal chance: one face gives R, the other S.</p>
+  <p>Each trip through the enol is a coin toss, so a pure enantiomer slowly becomes a 50:50 mixture. This is <b>racemization</b>. It only happens when the stereocentre carries an H next to a C=O (or a similar group); a stereocentre with no such H keeps its configuration.</p>
+  <div class="callout">Other tautomers: imine ⇌ enamine, and amide ⇌ imidic acid (lactam ⇌ lactim in rings). The DNA bases have rare tautomers too, and Watson and Crick's base pairing only worked once they drew the right ones.</div>`},
+
+ {part:'C · Configuration and biology', short:'Thalidomide', eyebrow:'Step 15 · Case study', title:'Case study: thalidomide', enter:c5draw, html:() => `
+  <p>Thalidomide is the best-known example of why chirality matters in medicine, and of why making a single enantiomer is not always enough.</p>
+  <h3>What happened</h3>
+  <div class="tblwrap"><table class="tbl"><tr><th>Year</th><th>Event</th></tr>
+    <tr><td>1957</td><td>The German company Chemie Grünenthal launches thalidomide (Contergan) as a sedative. It is considered so safe that it is sold without a prescription in some countries, and is widely given for morning sickness in pregnancy.</td></tr>
+    <tr><td>1960</td><td>Frances Kelsey, a reviewer at the US Food and Drug Administration, refuses to approve it without better safety data, so it never goes on general sale in the USA.</td></tr>
+    <tr><td>1961</td><td>Widukind Lenz in Germany and William McBride in Australia link it to severe birth defects, especially shortened or missing limbs (phocomelia). It is withdrawn from sale.</td></tr>
+    <tr><td>1962</td><td>About 10,000 children have been affected worldwide. The US passes the Kefauver–Harris Amendment, requiring drugs to be proven safe and effective before sale. Kelsey receives the President's Award for Distinguished Federal Civilian Service.</td></tr>
+    <tr><td>1998 →</td><td>Thalidomide returns under strict controls, first for a painful complication of leprosy and later (2006) for the blood cancer multiple myeloma. It must never be taken in pregnancy.</td></tr></table></div>
+  <h3>The chemistry</h3>
+  <p>Thalidomide was sold as the racemate. It has one stereocentre, on the glutarimide ring, which carries N (from the phthalimide ring), a ring C=O, a ring CH<sub>2</sub> and an H. Animal studies in 1979 suggested that the sedative effect came mainly from <b>(R)</b> and the birth defects from <b>(S)</b>. Later work showed why: thalidomide binds a protein called cereblon, and the (S) form binds it about ten times more strongly.</p>
+  <p>So would a pure (R) pill have been safe? <b>No.</b> The H on the stereocentre sits next to a C=O, so the molecule can tautomerize to its enol, exactly as in step 14. In the body, (R) and (S) interconvert within hours. Give pure (R) and the patient soon carries both.</p>
+  <div class="try"><b class="t">Try it</b>Start with <b>(R)-Thalidomide</b>. Press <b>Keto → enol</b>: the blue H moves onto the ring oxygen and the stereocentre goes flat. Press <b>Enol → keto</b> several times and see how often you get (S). Then turn on <b>Mirror image</b> and <b>Turn it yourself</b> to confirm that (R) and (S) cannot be superimposed.</div>
+  <div class="callout"><strong>The lessons.</strong> Test both enantiomers of a chiral drug. Check whether they interconvert in the body. And test for effects on the unborn child, in more than one animal species: thalidomide's effects barely show up in rats and mice, the animals it was first tested on.</div>`},
+
+ {part:'D · Transition-metal complexes', short:'Tetrahedral', eyebrow:'Step 16 · Complexes I', title:'Tetrahedral complexes', enter:s11draw, html:() => `
   <p>Transition-metal complexes follow the same rule as organic molecules: a complex is chiral if it has no mirror plane, inversion centre or <i>S</i><sub><i>n</i></sub> axis. The metal itself can be the stereocentre (a <b>chiral-at-metal</b> complex), and chelating ligands add new ways to be chiral.</p>
   <h3>[M<i>abcd</i>]: like carbon</h3>
   <p>A tetrahedral metal with four different ligands is chiral for exactly the same reason as CHFClBr. Two identical ligands, [M<i>a</i><sub>2</sub><i>bc</i>], put a mirror plane through the metal.</p>
@@ -910,7 +1167,7 @@ const STEPS = [
   <p>Two unsymmetrical chelating ligands (each with two different donor atoms, <i>a</i> and <i>b</i>) span two edges of the tetrahedron, and their rings sit at 90° to each other. The complex has only a <i>C</i><sub>2</sub> axis and is chiral, just as 1,3-dichloroallene is. With symmetrical chelates, [M(<i>aa</i>)<sub>2</sub>], the complex is <i>D</i><sub>2d</sub> and achiral.</p>
   <div class="try"><b class="t">Try it</b>For each complex, compare it with its mirror image and press <b>Try to superimpose</b>, then check with <b>Symmetry elements</b>. Italic letters label the ligands.</div>`},
 
- {part:'C · Transition-metal complexes', short:'Square planar', eyebrow:'Step 12 · Complexes II', title:'Square-planar complexes', enter:s12draw, html:() => `
+ {part:'D · Transition-metal complexes', short:'Square planar', eyebrow:'Step 17 · Complexes II', title:'Square-planar complexes', enter:s12draw, html:() => `
   <p>Square-planar complexes are common for d<sup>8</sup> metal ions: Pt(II), Pd(II), Au(III), Rh(I), Ir(I) and some Ni(II). All four metal–ligand bonds lie in one plane, and <b>that plane is a mirror plane</b>. So a square-planar complex of simple (achiral, flat) ligands is never chiral, even with four different ligands.</p>
   <div class="try"><b class="t">Try it</b><b>Symmetry elements</b> is on: every square-planar example shows the molecular plane as σ. Turn on <b>Mirror image</b> and press <b>Try to superimpose</b>; it always works.</div>
   <p>Square-planar complexes do have stereoisomers, but they are <b>geometric isomers</b> (diastereomers), not enantiomers:</p>
@@ -921,7 +1178,7 @@ const STEPS = [
   <div class="callout"><strong>Compare with tetrahedral:</strong> the same formula M<i>abcd</i> is chiral if tetrahedral and achiral if square planar. Chemists used this difference to work out the geometry of Pt(II). In 1935 Mills and Quibell made a Pt(II) complex of two different diamine chelates, one of them <i>meso</i>-stilbenediamine, and resolved it into enantiomers. That is only possible if the four N atoms are square planar; a tetrahedral arrangement of the same ligands would have a mirror plane.</div>
   <p>Chirality can still appear in square-planar chemistry, but only from outside the coordination plane: from chiral ligands, or from ligands that hold groups above and below the plane.</p>`},
 
- {part:'C · Transition-metal complexes', short:'Octahedral', eyebrow:'Step 13 · Complexes III', title:'Octahedral complexes', enter:s13draw, html:() => `
+ {part:'D · Transition-metal complexes', short:'Octahedral', eyebrow:'Step 18 · Complexes III', title:'Octahedral complexes', enter:s13draw, html:() => `
   <p>With six positions, octahedral complexes have many more arrangements, and several of them are chiral.</p>
   <h3>Tris-chelates [M(AA)<sub>3</sub>]: Δ and Λ</h3>
   <p>Three chelating ligands, such as ethylenediamine (en) in [Co(en)<sub>3</sub>]<sup>3+</sup>, oxalate in [Cr(ox)<sub>3</sub>]<sup>3−</sup> or bipyridine in [Ru(bpy)<sub>3</sub>]<sup>2+</sup>, wrap round the metal like the blades of a propeller. The complex has a <i>C</i><sub>3</sub> axis and three <i>C</i><sub>2</sub> axes (point group <i>D</i><sub>3</sub>) but no mirror plane, so it is chiral. The two enantiomers are named by their twist:</p>
@@ -935,7 +1192,7 @@ const STEPS = [
   <div class="callout"><strong>Chirality without carbon.</strong> In 1911 Alfred Werner resolved <i>cis</i>-[CoCl(NH<sub>3</sub>)(en)<sub>2</sub>]<sup>2+</sup> into enantiomers, proof that the complex is octahedral. Critics argued that the optical activity came from the carbon atoms of en. In 1914 Werner resolved “hexol”, [Co{(OH)<sub>2</sub>Co(NH<sub>3</sub>)<sub>4</sub>}<sub>3</sub>]<sup>6+</sup>, a chiral tris-chelate containing no carbon at all. Chirality is a matter of geometry, not of carbon. (Werner received the Nobel Prize in 1913.)</div>
   <p>Δ and Λ complexes rotate plane-polarized light in opposite directions and give mirror-image CD spectra, and they bind differently to chiral targets such as DNA.</p>`},
 
- {part:'C · Transition-metal complexes', short:'Summary', eyebrow:'Step 14 · Summary', title:'Summary', enter:s14draw, html:() => `
+ {part:'D · Transition-metal complexes', short:'Summary', eyebrow:'Step 19 · Summary', title:'Summary', enter:s14draw, html:() => `
   <ul>
     <li>A molecule is <b>chiral</b> if it cannot be superimposed on its mirror image; equivalently, if it has no σ, <i>i</i> or <i>S</i><sub><i>n</i></sub>. Rotation axes do not matter.</li>
     <li>Chirality is about <b>shape</b>, not carbon: Si, N<sup>+</sup>, P, S and metals can all be stereocentres.</li>
@@ -944,6 +1201,8 @@ const STEPS = [
     <li><b>Enantiomers</b> are mirror-image pairs, named R/S; they differ only towards polarized light and other chiral things. <b>Diastereomers</b> are all other stereoisomers. <i>n</i> stereocentres give at most 2<sup><i>n</i></sup> stereoisomers.</li>
     <li>A <b><i>meso</i></b> compound has stereocentres but an internal σ or <i>i</i>, so it is achiral.</li>
     <li>Chirality is observed as <b>optical rotation</b>: [α] = α/(<i>l</i>·<i>c</i>). Enantiomers rotate equally and oppositely; racemates and achiral compounds give zero.</li>
+    <li><b>R/S</b> (CIP rules) is assigned from the structure; <span class="sc">d</span>/<span class="sc">l</span> compares a molecule with glyceraldehyde in a Fischer projection. Neither tells you the sign of rotation.</li>
+    <li>Biological targets are chiral, so enantiomers can act differently: (R)-salbutamol and (S)-ibuprofen are the active forms. A stereocentre with an H next to C=O can <b>racemize</b> through its enol <b>tautomer</b>, as thalidomide does in the body.</li>
     <li>In complexes: tetrahedral M<i>abcd</i> and M(<i>ab</i>)<sub>2</sub> are chiral; square planar is never chiral with simple ligands; octahedral [M(AA)<sub>3</sub>] (Δ/Λ), <i>cis</i>-[M(AA)<sub>2</sub>X<sub>2</sub>] and all-<i>cis</i> [M<i>a</i><sub>2</sub><i>b</i><sub>2</sub><i>c</i><sub>2</sub>] are chiral.</li>
   </ul>
   <div class="tblwrap"><table class="tbl"><tr><th>Geometry</th><th>Chiral example</th><th>Achiral example</th></tr>
@@ -1002,6 +1261,7 @@ goStep(m0 ? +m0[1] - 1 : 0, false);
 
 /* ---------- self-check (add ?check to the URL): claimed chirality and R/S labels must match the geometry ---------- */
 if (/[?&]check\b/.test(location.search)){
+  window.__R3 = R3; window.__hand = {handTurned, handMatch, get HS(){ return HS; }};
   const rows = [];
   QUIZ.forEach(q => { const m = M[q.m]; rows.push({id:q.m, claimedChiral:q.chiral, fromGeometry:isChiral(m), claimedCentres:q.n, centres:(m.centers || []).length, ok:isChiral(m) === q.chiral && (m.centers || []).length === q.n}); });
   [['gPlanar',false],['gTet',true],['gTet2',false],['gPyr',true],['gSq',false],['tetMabcd',true],['tetMa2bc',false],['tetBis',true],['cisplatin',false],['transplatin',false],['sqMabcd',false],
@@ -1009,6 +1269,15 @@ if (/[?&]check\b/.test(location.search)){
   M.bc.forEach((m, k) => rows.push({id:'bc' + k, label:bcName(m), chiral:isChiral(m), ok:isChiral(m)}));
   FCM.forEach(f => { const m = M[f.m]; const n = Object.keys(f.lab).filter(id => { const I = atomInfo(m, ix(m, id)); return I.tet && I.diff; }).length; rows.push({id:'fc:' + f.m, flowCentres:n, centres:(m.centers || []).length, ok:n === (m.centers || []).length}); });
   rows.push({id:'butanol R/S', label:rsName(M.butanol).join(), ok:true}, {id:'tartChiral', label:rsName(M.tartChiral).join(), ok:true}, {id:'tartMeso', label:rsName(M.tartMesoEcl).join(), ok:rsName(M.tartMesoEcl).sort().join() === 'R,S'}, {id:'dibromoMeso', label:rsName(M.dibromoMeso).join(), ok:rsName(M.dibromoMeso).sort().join() === 'R,S'}, {id:'dibromoRR', label:rsName(M.dibromoRR).join(), ok:new Set(rsName(M.dibromoRR)).size === 1});
+  { const D = k => dlForm(C2LIST[k]);
+    rows.push({id:'D-glyceraldehyde', label:rsName(D('glyD'))[0], ok:rsName(D('glyD'))[0] === 'R'}, {id:'L-glyceraldehyde', label:rsName(D('glyL'))[0], ok:rsName(D('glyL'))[0] === 'S'},
+      {id:'L-alanine', label:rsName(D('alaL'))[0], ok:rsName(D('alaL'))[0] === 'S'}, {id:'L-cysteine', label:rsName(D('cysL'))[0], ok:rsName(D('cysL'))[0] === 'R'});
+    ['methylbutanal','thalidomide'].forEach(k => { const m = enantiomer(M[k], 'R'), t = tautomer(m, m.taut, 1), mid = tautomer(m, m.taut, .5);
+      const c = mid.atoms[ix(mid, m.taut.c)].p, nb = neighbours(m, ix(m, m.taut.c)).filter(x => x.j !== ix(m, m.taut.h)).map(x => sub(mid.atoms[x.j].p, c));
+      const flat = Math.abs(dot(unit(nb[0]), unit(cross(nb[1], nb[2]))));
+      rows.push({id:'taut:' + k, label:'R → ' + rsName(t)[0] + ', flatness ' + flat.toFixed(3), ok:rsName(t)[0] === 'S' && flat < .02}); });
+    Object.keys(C3LIST).forEach(k => rows.push({id:'bio:' + k, label:C3LIST[k].act, ok:rsName(enantiomer(M[k], C3LIST[k].act))[0] === C3LIST[k].act && isChiral(M[k])}));
+    rows.push({id:'thalidomide chiral', ok:isChiral(M.thalidomide)}, {id:'acetone achiral', ok:!isChiral(M.acetone)}); }
   console.table(rows);
   const bad = rows.filter(r => !r.ok);
   if (bad.length) console.error('Chirality check failed for', bad.map(r => r.id).join(', ')); else console.log('Chirality check: all ' + rows.length + ' rows OK');

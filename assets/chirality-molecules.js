@@ -79,6 +79,39 @@ M.glyceraldehyde = {name:'Glyceraldehyde', formula:'HOCH<sub>2</sub>CH(OH)CHO',
   build:() => tree(N('C', [L('H','h'), OH('o'), CH2OH('c3'), CHO('c1')], {id:'c2'})),
   centers:[{c:'c2', prio:['o','c1','c3','h']}], align:['c2','h','o']};
 
+M.cysteine = {name:'Cysteine', formula:'HSCH<sub>2</sub>CH(NH<sub>2</sub>)COOH',
+  build:() => tree(N('C', [L('H','h'), NH2('n'), N('C', [N('S', ['H'], {id:'s'}), 'H', 'H'], {id:'c3'}), COOH('c1')], {id:'c2'})),
+  centers:[{c:'c2', prio:['n','c3','c1','h']}], align:['c2','h','n']};
+
+/* ---------- drugs and natural products (part C). G is the rest of a larger molecule, drawn as one labelled ball ---------- */
+const Grp = (lab, s) => L('G', s, {lab});
+M.ibuprofen = {name:'Ibuprofen', formula:'Ar–CH(CH<sub>3</sub>)COOH, Ar = 4-isobutylphenyl',
+  build:() => tree(N('C', [L('H','h'), Me('me'), COOH('c1'), Grp('Ar','ar')], {id:'c2'})),
+  centers:[{c:'c2', prio:['c1','ar','me','h']}], align:['c2','h','me']};
+M.albuterol = {name:'Salbutamol (albuterol)', formula:'Ar–CH(OH)CH<sub>2</sub>NHC(CH<sub>3</sub>)<sub>3</sub>',
+  build:() => tree(N('C', [L('H','h'), OH('o'), Grp('Ar','ar'), N('C', [N('N', [N('C', [Me(), Me(), Me()]), 'H'], {id:'n', geom:'tet'}), 'H', 'H'], {id:'cn'})], {id:'c'})),
+  centers:[{c:'c', prio:['o','cn','ar','h']}], align:['c','h','o']};
+M.ldopa = {name:'DOPA (3,4-dihydroxyphenylalanine)', formula:'Ar–CH<sub>2</sub>CH(NH<sub>2</sub>)COOH',
+  build:() => tree(N('C', [L('H','h'), NH2('n'), COOH('c1'), N('C', [Grp('Ar','ar'), 'H', 'H'], {id:'cb'})], {id:'c2'})),
+  centers:[{c:'c2', prio:['n','c1','cb','h']}], align:['c2','h','n']};
+M.penicillamine = {name:'Penicillamine', formula:'(CH<sub>3</sub>)<sub>2</sub>C(SH)CH(NH<sub>2</sub>)COOH',
+  build:() => tree(N('C', [L('H','h'), NH2('n'), COOH('c1'), N('C', [N('S', ['H']), Me(), Me()], {id:'c3'})], {id:'c2'})),
+  centers:[{c:'c2', prio:['n','c3','c1','h']}], align:['c2','h','n']};
+M.carvone = {name:'Carvone', formula:'C<sub>10</sub>H<sub>14</sub>O (the ring is shown as two balls)',
+  build:() => tree(N('C', [L('H','h'), N('C', [D('C', ['H','H']), Me()], {id:'ip'}), N('C', [Grp('C=O','r1'), 'H', 'H'], {id:'c6'}), N('C', [Grp('C=C','r2'), 'H', 'H'], {id:'c4'})], {id:'c5'})),
+  centers:[{c:'c5', prio:['ip','c6','c4','h']}], align:['c5','h','ip']};
+
+/* ---------- tautomerism (part C). taut: the C–H that moves, the carbonyl C=O it moves to ---------- */
+M.acetone = {name:'Acetone (propanone)', formula:'CH<sub>3</sub>COCH<sub>3</sub>',
+  build:() => tree(N('C', [D('O', [], {id:'o'}), N('C', [L('H','ha'), 'H', 'H'], {id:'ca'}), Me('cb')], {id:'c'})),
+  centers:[], taut:{c:'ca', h:'ha', co:'c', o:'o'}, view:[-1.35, 1.2]};
+M.methylbutanal = {name:'2-Methylbutanal', formula:'CH<sub>3</sub>CH<sub>2</sub>CH(CH<sub>3</sub>)CHO',
+  build:() => tree(N('C', [L('H','ha'), N('C', [D('O', [], {id:'o'}), 'H'], {id:'c1'}), Me('me'), Et('et')], {id:'c2'})),
+  centers:[{c:'c2', prio:['c1','et','me','ha']}], taut:{c:'c2', h:'ha', co:'c1', o:'o'}, align:['c2','ha','c1']};
+M.thalidomide = {name:'Thalidomide', formula:'C<sub>13</sub>H<sub>10</sub>N<sub>2</sub>O<sub>4</sub> (rings shown as balls)',
+  build:() => tree(N('C', [L('H','ha'), N('N', [Grp('phth.','ph')], {id:'n'}), N('C', [D('O', [], {id:'o'}), Grp('NH','rn')], {id:'c2'}), N('C', [Grp('ring','rc'), 'H', 'H'], {id:'c4'})], {id:'c3'})),
+  centers:[{c:'c3', prio:['n','c2','c4','ha']}], taut:{c:'c3', h:'ha', co:'c2', o:'o'}, align:['c3','ha','n']};
+
 /* ---------- two stereocentres: Ca (C2) on top, Cb (C3) below ---------- */
 const topBr = flip => [[Me('c1'), 0], [L('H','h2'), flip ? 240 : 120], [L('Br','x2'), flip ? 120 : 240]];
 const C2prio = ['x2','cb','c1','h2'], C3prioSym = ["x2'",'ca',"c1'","h2'"];
