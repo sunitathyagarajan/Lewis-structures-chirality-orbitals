@@ -1235,7 +1235,6 @@ function goStep(i, focus){
   $('next').textContent = cur === STEPS.length - 1 ? 'Back to the start' : 'Next →';
   setCaption('');
   s.enter();
-  try { history.replaceState(null, '', '#step-' + (cur + 1)); } catch(e){}
   if (focus){ $('stephead').focus({preventScroll:true}); $('lesson').scrollIntoView({block:'start', behavior:'auto'}); }
 }
 $('stepper').addEventListener('click', e => { const b = e.target.closest('[data-step]'); if (b) goStep(+b.dataset.step, true); });
@@ -1254,10 +1253,13 @@ $('body').addEventListener('change', e => {
 $('body').addEventListener('input', e => { const s = STEPS[cur]; if (s.input && e.target.type === 'range') s.input(e); });
 $('tg-labels').addEventListener('click', e => { const on = e.currentTarget.getAttribute('aria-pressed') !== 'true'; e.currentTarget.setAttribute('aria-pressed', String(on)); $('labels').classList.toggle('nolabels', !on); });
 $('resetview').addEventListener('click', () => R3 && R3.reset());
-addEventListener('hashchange', () => { const m = location.hash.match(/^#step-(\d+)$/); if (m && +m[1] - 1 !== cur) goStep(+m[1] - 1, true); });
+// a link ending in #step-N opens that step; the address bar is then left clean (no #…)
+const clearHash = () => { if (location.hash) try { history.replaceState(null, '', location.pathname + location.search); } catch(e){} };
+addEventListener('hashchange', () => { const m = location.hash.match(/^#step-(\d+)$/); if (m && +m[1] - 1 !== cur) goStep(+m[1] - 1, true); clearHash(); });
 
 const m0 = location.hash.match(/^#step-(\d+)$/);
 goStep(m0 ? +m0[1] - 1 : 0, false);
+clearHash();
 
 /* ---------- self-check (add ?check to the URL): claimed chirality and R/S labels must match the geometry ---------- */
 if (/[?&]check\b/.test(location.search)){
