@@ -73,10 +73,102 @@ const listAnd = a => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' a
 function supOp(st, redraw){
   return {label:st.sup ? 'Separate' : 'Try to superimpose', cls:'sup', disabled:!st.pair, run:() => {
     if (st.sup){ st.sup = false; redraw(); return; }
+    st.hand = false;
     const keep = st.sym; st.sym = false; redraw(); st.sym = keep; st.sup = true;
     const b = $('opbar').querySelector('.sup'); if (b) b.textContent = 'Separate';
     superimpose((bad, m0) => setCaption(superCaption(bad, m0)));
   }};
+}
+/* ---------- turn it yourself: the student turns the mirror image by hand and slides it onto the original ---------- */
+// buttons for a step that shows a mirror pair: o.auto adds the automatic "Try to superimpose" button
+function superOps(st, redraw, o={auto:true}){
+  const on = !!(st.hand && st.pair);
+  const ops = o.auto ? [supOp(st, redraw)] : [];
+  ops.push({label:'Turn it yourself', pressed:on, disabled:!st.pair, run:() => { st.hand = !on; st.sup = false; redraw(); }});
+  if (on){
+    ops.push({label:st.over ? 'Slide apart' : 'Slide together', cls:'hslide', run:() => handSlide(st)},
+             {label:'Undo turns', run:() => handUndo(st)});
+    queueMicrotask(() => handStart(st));    // the draw function calls show() before it builds its buttons
+  }
+  return ops;
+}
+const HTOL = .45, HSNAP = .75;
+let HS = null;                               // the step state while hand mode is running
+const molKey = m => m.atoms.slice(0, 4).map(a => a.el + a.p.map(x => x.toFixed(2)).join()).join('|');
+function handStart(st){
+  if (!R3 || !st.hand || !st.pair) return;
+  const g0 = R3.group(0), g1 = R3.group(1); if (!g0 || !g1) return;
+  const key = molKey(g0.userData.m);
+  if (st.hkey !== key){ st.hkey = key; st.hq = null; st.over = false; }
+  st.home1 = g1.position.toArray(); HS = st;
+  if (st.hq) g1.quaternion.fromArray(st.hq);
+  if (st.over) g1.position.copy(g0.position);
+  R3.clearHalos(0); R3.clearHalos(1); R3.setGhost(st.over ? .62 : 1);
+  R3.setGrab(1, final => handTurned(st, final));
+  handReport(st, true);
+}
+// for each atom of the image: the nearest atom of the original, after the image's own rotation (both are centred on their own origin)
+function handMatch(){
+  const g0 = R3.group(0), g1 = R3.group(1), m0 = g0.userData.m, m1 = g1.userData.m, T3 = R3.THREE, v = new T3.Vector3();
+  return m1.atoms.map((a, i) => {
+    v.set(...a.p).applyQuaternion(g1.quaternion); const w = v.toArray();
+    let best = -1, bd = 1e9, bs = -1, bsd = 1e9;
+    m0.atoms.forEach((b, j) => { const d = len(sub(b.p, w)); if (d < bd){ bd = d; best = j; } if (b.el === a.el && d < bsd){ bsd = d; bs = j; } });
+    return {i, el:a.el, w, near:best, nd:bd, same:bs, sd:bsd, ok:bd < HTOL && m0.atoms[best].el === a.el};
+  });
+}
+function handTurned(st, final){
+  st.hq = R3.group(1).quaternion.toArray();
+  if (!final){ handReport(st, false); return; }
+  // click into place: fit the image onto the atoms that are already close to an identical atom
+  const res = handMatch(), m0 = R3.group(0).userData.m, pts = res.filter(r => r.sd < HSNAP && len(r.w) > .3).map(r => [r.w, m0.atoms[r.same].p]);
+  const dirs = pts.map(p => unit(p[1])), spread = dirs.some((a, k) => dirs.slice(k + 1).some(b => len(cross(a, b)) > .3));
+  const dq = spread ? fitRotation(pts) : null;
+  if (!dq){ handReport(st, true); return; }
+  const g1 = R3.group(1), q0 = g1.quaternion.clone(), q1 = dq.clone().multiply(q0);
+  if (q0.angleTo(q1) < 1e-3){ handReport(st, true); return; }
+  R3.animate(260, t => g1.quaternion.slerpQuaternions(q0, q1, t), () => { st.hq = g1.quaternion.toArray(); handReport(st, true); });
+}
+// best rotation taking each p onto its q (Horn's quaternion method; largest eigenvector by power iteration)
+function fitRotation(pairs){
+  let S = [[0,0,0],[0,0,0],[0,0,0]];
+  pairs.forEach(([p, q]) => { for (let a=0;a<3;a++) for (let b=0;b<3;b++) S[a][b] += p[a]*q[b]; });
+  const [[xx,xy,xz],[yx,yy,yz],[zx,zy,zz]] = S;
+  const N = [[xx+yy+zz, yz-zy, zx-xz, xy-yx], [yz-zy, xx-yy-zz, xy+yx, zx+xz], [zx-xz, xy+yx, -xx+yy-zz, yz+zy], [xy-yx, zx+xz, yz+zy, -xx-yy+zz]];
+  const c = N.reduce((s, r) => s + r.reduce((t, x) => t + Math.abs(x), 0), 0) + 1e-9;
+  let v = [1, .01, .02, .03];
+  for (let it=0; it<200; it++){
+    const w = N.map((r, a) => r.reduce((t, x, b) => t + x*v[b], 0) + c*v[a]), n = Math.hypot(...w);
+    v = w.map(x => x/n);
+  }
+  return new R3.THREE.Quaternion(v[1], v[2], v[3], v[0]).normalize();
+}
+function handReport(st, final){
+  if (!R3 || HS !== st) return;
+  const res = handMatch(), m0 = R3.group(0).userData.m, n = res.length, good = res.filter(r => r.ok).length;
+  if (final){
+    R3.clearHalos(1);
+    if (st.over || good === n) res.forEach(r => { if (r.ok){ if (!['H','LP','bb'].includes(r.el)) R3.addHalo(1, r.i, 0x5fd09a, 2.0); } else if (r.el !== 'bb') R3.addHalo(1, r.i, 0xff5a5a, 2.3); });
+  }
+  const swaps = [...new Set(res.filter(r => !r.ok && r.nd < HTOL).map(r => `${NAME[r.el]} sits where the original has ${NAME[m0.atoms[r.near].el]}`))];
+  let msg;
+  if (good === n) msg = `<b class="ok">✓ ${n} of ${n} atoms match.</b> Every atom of the image lands on an identical atom: the mirror image is the same molecule, so it is <b>achiral</b>.`;
+  else if (!st.over) msg = `<b>${good} of ${n} atoms</b> already line up. <span class="note">Drag the mirror image to turn it any way you like (drag empty space to turn the view), then press <b>Slide together</b>.</span>`;
+  else msg = `<b class="no">${good} of ${n} atoms match</b> (green); red atoms have no identical partner.${swaps.length ? ' ' + listAnd(swaps.slice(0, 2)) + '.' : ''} <span class="note">Keep turning: release near a good fit and it clicks into place. If no turn ever gets every atom green, the molecule is <b>chiral</b>.</span>`;
+  setCaption(msg + (final ? ' <span class="note">Shift + arrow keys also turn the image.</span>' : ''));
+}
+function handSlide(st){
+  if (!R3 || HS !== st) return;
+  const g0 = R3.group(0), g1 = R3.group(1), T3 = R3.THREE, a = g1.position.clone();
+  st.over = !st.over;
+  const b = st.over ? g0.position.clone() : new T3.Vector3(...st.home1);
+  const btn = $('opbar').querySelector('.hslide'); if (btn) btn.textContent = st.over ? 'Slide apart' : 'Slide together';
+  R3.animate(900, t => { g1.position.lerpVectors(a, b, t); R3.setGhost(st.over ? 1 - .38*t : .62 + .38*t); }, () => handReport(st, true));
+}
+function handUndo(st){
+  if (!R3 || HS !== st) return;
+  const g1 = R3.group(1), q0 = g1.quaternion.clone(), q1 = new R3.THREE.Quaternion();
+  R3.animate(500, t => g1.quaternion.slerpQuaternions(q0, q1, t), () => { st.hq = null; handReport(st, true); });
 }
 function superCaption(bad, m){
   const al = (m.align || [0,1,2]).map(k => NAME[m.atoms[ix(m, k)].el]);
@@ -123,7 +215,7 @@ function s1draw(){
     {label:'CHFClBr', pressed:S1.m === 'chfclbr', run:() => { S1.m = 'chfclbr'; s1draw(); }},
     {label:'CH<sub>2</sub>ClBr', pressed:S1.m === 'ch2clbr', run:() => { S1.m = 'ch2clbr'; s1draw(); }}, '|',
     {label:'Mirror image', pressed:S1.pair, run:() => { S1.pair = !S1.pair; s1draw(); }},
-    supOp(S1, s1draw),
+    ...superOps(S1, s1draw),
     {label:'Symmetry elements', pressed:S1.sym, run:() => { S1.sym = !S1.sym; s1draw(); }}
   ]);
 }
@@ -172,6 +264,7 @@ function s3draw(){
   setCaption(S3.sym ? symCaption(m) : 'X is the central atom; <i>a</i>, <i>b</i>, <i>c</i> and <i>d</i> are four different groups. Turn on <b>Symmetry elements</b> to draw every mirror plane.');
   setOps([...S3LIST.map(([k, lab]) => ({label:lab, pressed:S3.k === k, run:() => { S3.k = k; s3draw(); }})), '|',
     {label:'Mirror image', pressed:S3.pair, run:() => { S3.pair = !S3.pair; s3draw(); }},
+    ...superOps(S3, s3draw, {auto:false}),
     {label:'Symmetry elements', pressed:S3.sym, run:() => { S3.sym = !S3.sym; s3draw(); }}]);
 }
 
@@ -186,7 +279,7 @@ function s4draw(){
   setCaption(S4.sym ? symCaption(m) : `${nC ? `<b>${nC} stereocentre${nC > 1 ? 's' : ''}</b> (gold).` : '<b>No stereocentre.</b>'} Chiral molecule? Try to superimpose the mirror image, or look for symmetry elements.`);
   setOps([...S4LIST.map(([k, lab]) => ({label:lab, pressed:S4.k === k, run:() => { S4.k = k; s4draw(); }})), '|',
     {label:'Mirror image', pressed:S4.pair, run:() => { S4.pair = !S4.pair; s4draw(); }},
-    supOp(S4, s4draw),
+    ...superOps(S4, s4draw),
     {label:'Symmetry elements', pressed:S4.sym, run:() => { S4.sym = !S4.sym; s4draw(); }}]);
 }
 
@@ -258,6 +351,7 @@ function quizStage(){
   setName(m);
   setCaption(QZ.show ? `${symCaption(m)}${(m.centers || []).length ? ' <span class="note">Gold glow: stereocentre.</span>' : ''}` : 'Decide from the model, then answer on the right. <span class="note">Show me draws the symmetry elements and stereocentres.</span>');
   setOps([{label:'Mirror image', pressed:QZ.pair, run:() => { QZ.pair = !QZ.pair; quizStage(); }},
+    ...superOps(QZ, quizStage, {auto:false}),
     {label:QZ.show ? 'Hide elements' : 'Show me', pressed:QZ.show, run:() => { QZ.show = !QZ.show; quizStage(); quizRender(); }}]);
 }
 function ansBtns(opts, chosen, exp, attr){
@@ -471,7 +565,7 @@ function s9draw(){
     {label:'Turn C2–C3 by 60°', disabled:S9.pair, run:s9turn},
     {label:'Symmetry elements', pressed:S9.sym, run:() => { S9.sym = !S9.sym; S9.keep = true; s9draw(); }},
     {label:'Mirror image', pressed:S9.pair, run:() => { S9.pair = !S9.pair; s9draw(); }},
-    supOp(S9, s9draw)]);
+    ...superOps(S9, s9draw)]);
 }
 function s9turn(){
   if (!R3 || S9.busy) return;
@@ -614,7 +708,7 @@ function complexStep(st, list, notes){
     setCaption(st.sym ? symCaption(m) : notes[st.k] || '');
     const ops = list.map(([k, lab, img]) => ({label:lab, pressed:st.k === k && !!st.img === !!img, run:() => { st.k = k; st.img = !!img; draw(); }}));
     ops.push('|', {label:'Mirror image', pressed:st.pair, run:() => { st.pair = !st.pair; draw(); }},
-      supOp(st, draw),
+      ...superOps(st, draw),
       {label:'Symmetry elements', pressed:st.sym, run:() => { st.sym = !st.sym; draw(); }});
     if (base.c3 && !st.pair) ops.push({label:'Look down the <i>C</i><sub>3</sub> axis', run:() => { const ax = st.img ? ap(reflM([1,0,0]), base.c3) : base.c3; R3 && R3.lookFrom(ax); setCaption(`Looking down the <i>C</i><sub>3</sub> axis. Follow any chelate from the front face to the back face: it turns <b>${st.img ? 'anticlockwise: a left-handed propeller, Λ' : 'clockwise: a right-handed propeller, Δ'}</b>.`); }});
     setOps(ops);
@@ -645,6 +739,7 @@ const STEPS = [
   <p>A molecule is <b>chiral</b> if it cannot be superimposed on its mirror image. The word comes from the Greek <i>kheir</i>, “hand”: your left and right hands are mirror images, yet a left glove will not fit a right hand. A molecule that <i>can</i> be superimposed on its mirror image is <b>achiral</b>.</p>
   <p><b>Superimposable</b> means you can turn and move the mirror image, without bending any bonds, until every atom lands on an identical atom of the original.</p>
   <div class="try"><b class="t">Try it</b>The model on the left is CHFClBr; the one on the right is its reflection. Press <b>Try to superimpose</b>. The image is turned so that C, H and F line up, but Cl and Br end up on each other's positions. Now choose <b>CH<sub>2</sub>ClBr</b> and repeat: every atom matches.</div>
+  <div class="try"><b class="t">Do it by hand</b>Press <b>Turn it yourself</b>. Drag the mirror image to turn it any way you like, then press <b>Slide together</b> to lay it over the original. The caption counts how many atoms land on an identical atom (green), and the image clicks into place when you are close. However you turn CHFClBr, you never get all five green. With CH<sub>2</sub>ClBr you can.</div>
   <h3>The symmetry test</h3>
   <p>Trying every rotation by hand is slow. Symmetry gives a shortcut: <b>a molecule is achiral if it has an improper rotation axis <i>S</i><sub><i>n</i></sub></b>. That includes a mirror plane σ (which is <i>S</i><sub>1</sub>) and a centre of inversion <i>i</i> (which is <i>S</i><sub>2</sub>). Each of these operations turns the molecule into its own mirror image, so the two must be identical.</p>
   <p>A chiral molecule has only proper rotation axes <i>C</i><sub><i>n</i></sub>, or none at all. Its point group is <i>C</i><sub>1</sub>, <i>C</i><sub><i>n</i></sub> or <i>D</i><sub><i>n</i></sub> (or, rarely, <i>T</i>, <i>O</i> or <i>I</i>). You can find a point group with the ${PG}.</p>

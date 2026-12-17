@@ -366,6 +366,7 @@ function viewer({view, canvas, labelsEl, padEl}){
   let lastScene = null;
   function show(sc){
     if (custom){ custom.dispose && custom.dispose(); custom = null; }
+    grab = null; canvas.style.cursor = '';
     clear(extras); clear(customG); groups.forEach(g => { world.remove(g); dispose(g); });
     labels = []; labelsEl.textContent = '';
     groups = (sc.mols || []).map(e => { const g = molGroup(e); world.add(g); return g; });
@@ -462,13 +463,37 @@ function viewer({view, canvas, labelsEl, padEl}){
   const ro = new ResizeObserver(resize); ro.observe(canvas);
   if (padEl){ if (padEl.top) ro.observe(padEl.top); if (padEl.bottom) ro.observe(padEl.bottom); }
 
+  /* grab: one molecule (group k) can be turned by hand. A drag that starts on it turns it about the
+     screen axes; a drag that starts elsewhere still orbits the camera. onTurn(final) is called as it turns. */
+  let grab = null, grabbing = null;
+  const qTmp = new THREE.Quaternion(), vR = new THREE.Vector3(), vU = new THREE.Vector3();
+  function setGrab(k, onTurn){ grab = k == null ? null : {k, onTurn}; grabbing = null; if (!grab) canvas.style.cursor = ''; }
+  function overGrab(x, y){
+    const g = grab && groups[grab.k]; if (!g || !g.visible) return false;
+    const r = canvas.getBoundingClientRect(), c = g.position.clone().project(camera);
+    vR.setFromMatrixColumn(camera.matrixWorld, 0);
+    const e = g.position.clone().addScaledVector(vR, radiusOf(g.userData.m)).project(camera);
+    const sx = (c.x + 1)/2*r.width + r.left, sy = (1 - c.y)/2*r.height + r.top, rad = Math.abs(e.x - c.x)/2*r.width;
+    return Math.hypot(x - sx, y - sy) < rad*1.1 + 12;
+  }
+  function turnGrab(ax, ay){ // ax: radians about the screen's vertical axis, ay: about its horizontal axis
+    const g = groups[grab.k];
+    vU.setFromMatrixColumn(camera.matrixWorld, 1); vR.setFromMatrixColumn(camera.matrixWorld, 0);
+    g.quaternion.premultiply(qTmp.setFromAxisAngle(vU, ax)).premultiply(qTmp.setFromAxisAngle(vR, ay)).normalize();
+    req();
+  }
   // orbit: drag to rotate, wheel or pinch to zoom, arrow keys and +/− from the keyboard
   const ptrs = new Map(), clampPhi = p => Math.min(Math.PI - .08, Math.max(.08, p)), zoomBy = f => { cam.zoom = Math.min(3, Math.max(.35, cam.zoom*f)); req(); };
-  canvas.addEventListener('pointerdown', e => { canvas.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, {x:e.clientX, y:e.clientY}); });
+  canvas.addEventListener('pointerdown', e => {
+    canvas.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, {x:e.clientX, y:e.clientY});
+    grabbing = ptrs.size === 1 && grab && overGrab(e.clientX, e.clientY) ? e.pointerId : null;
+  });
   canvas.addEventListener('pointermove', e => {
-    const prev = ptrs.get(e.pointerId); if (!prev) return;
+    const prev = ptrs.get(e.pointerId);
+    if (!prev){ if (grab) canvas.style.cursor = overGrab(e.clientX, e.clientY) ? 'move' : ''; return; }
     const cur = {x:e.clientX, y:e.clientY};
-    if (ptrs.size === 1){ cam.theta -= (cur.x - prev.x)*.008; cam.phi = clampPhi(cam.phi - (cur.y - prev.y)*.008); }
+    if (ptrs.size === 1 && grabbing === e.pointerId && grab){ turnGrab((cur.x - prev.x)*.012, (cur.y - prev.y)*.012); grab.onTurn && grab.onTurn(false); }
+    else if (ptrs.size === 1){ cam.theta -= (cur.x - prev.x)*.008; cam.phi = clampPhi(cam.phi - (cur.y - prev.y)*.008); }
     else if (ptrs.size === 2){
       const other = [...ptrs].find(([id]) => id !== e.pointerId)[1];
       const d0 = Math.hypot(prev.x - other.x, prev.y - other.y), d1 = Math.hypot(cur.x - other.x, cur.y - other.y);
@@ -476,10 +501,16 @@ function viewer({view, canvas, labelsEl, padEl}){
     }
     ptrs.set(e.pointerId, cur); req();
   });
-  ['pointerup','pointercancel','lostpointercapture'].forEach(t => canvas.addEventListener(t, e => ptrs.delete(e.pointerId)));
+  ['pointerup','pointercancel','lostpointercapture'].forEach(t => canvas.addEventListener(t, e => {
+    if (!ptrs.delete(e.pointerId)) return;
+    if (grabbing === e.pointerId){ grabbing = null; if (grab && grab.onTurn) grab.onTurn(true); }
+  }));
   canvas.addEventListener('wheel', e => { e.preventDefault(); zoomBy(Math.exp(e.deltaY*.0015)); }, {passive:false});
   canvas.addEventListener('keydown', e => {
     const k = {ArrowLeft:[.12,0], ArrowRight:[-.12,0], ArrowUp:[0,.1], ArrowDown:[0,-.1]}[e.key];
+    if (k && e.shiftKey && grab && groups[grab.k]){ // Shift + arrows turn the grabbed molecule by 15°
+      e.preventDefault(); const s = 15*DEG; turnGrab(k[0] > 0 ? -s : k[0] < 0 ? s : 0, k[1] > 0 ? -s : k[1] < 0 ? s : 0); grab.onTurn && grab.onTurn(true); return;
+    }
     if (k){ e.preventDefault(); cam.theta += k[0]; cam.phi = clampPhi(cam.phi + k[1]); req(); return; }
     if (e.key === '+' || e.key === '='){ e.preventDefault(); zoomBy(1/1.12); }
     else if (e.key === '-' || e.key === '_'){ e.preventDefault(); zoomBy(1.12); }
@@ -491,7 +522,7 @@ function viewer({view, canvas, labelsEl, padEl}){
     const th0 = cam.theta, ph0 = cam.phi; let dth = th1 - th0; dth = ((dth + Math.PI) % (2*Math.PI) + 2*Math.PI) % (2*Math.PI) - Math.PI;
     animate(dur, t => { cam.theta = th0 + dth*t; cam.phi = ph0 + (ph1 - ph0)*t; });
   }
-  return {show, setItems, updateMol, addHalo, clearHalos, setGhost, setCustom, animate, stopAnims, reset, lookFrom, req, resize,
+  return {show, setItems, updateMol, addHalo, clearHalos, setGhost, setCustom, setGrab, animate, stopAnims, reset, lookFrom, req, resize,
     group:k => groups[k], get cam(){ return cam; }, radiusOf, THREE};
 }
 

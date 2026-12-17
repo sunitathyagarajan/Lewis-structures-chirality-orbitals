@@ -102,7 +102,7 @@ a{color:var(--accent)}
 .opbar .sep{width:1px;align-self:stretch;background:var(--stage-line);margin:2px 2px}
 .sop{border:1px solid #33506e;background:var(--stage-2);color:var(--stage-ink);border-radius:8px;padding:6px 11px;font:500 13.5px var(--body);cursor:pointer;min-height:34px}
 .sop:hover:not(:disabled){border-color:#6f93bd;background:#1b2c41}
-.sop[aria-pressed="true"]{background:#ffd35c;color:#1a1400;border-color:#ffd35c}
+.sop[aria-pressed="true"],.sop[aria-pressed="true"]:hover:not(:disabled){background:#ffd35c;color:#1a1400;border-color:#ffd35c}
 .sop:disabled{opacity:.4;cursor:default}
 .sop.reset{margin-left:auto;color:var(--stage-muted)}
 .nogl{position:absolute;inset:0;display:grid;place-items:center;padding:24px;text-align:center;color:var(--stage-muted)}
@@ -115,7 +115,7 @@ a{color:var(--accent)}
 .stepper button[aria-current="step"]{border-color:var(--accent);color:var(--ink)}
 .stepper button[aria-current="step"] .n{background:var(--accent);color:var(--accent-ink)}
 .stepper button.done .n{background:var(--accent-soft);color:var(--accent)}
-.stepper .part{flex-basis:100%;font:700 21px/1.2 var(--display);letter-spacing:.02em;text-transform:uppercase;color:var(--ink);margin:14px 0 4px}
+.stepper .part{flex-basis:100%;font:700 30px/1.15 var(--display);letter-spacing:.01em;text-transform:uppercase;color:var(--ink);margin:18px 0 6px}
 .stepper .part:first-child{margin-top:0}
 .body{max-width:68ch}
 .eyebrow{font:500 11px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--accent);margin:0 0 4px}
@@ -239,7 +239,7 @@ details.q p:last-child{margin-bottom:0}
   .lab{font-size:11px}
   .toggles .tg{min-height:28px}
   /* single scrolling row of step pills: part headings become small inline labels, not full-width blank items */
-  .stepper .part{flex:none;align-self:center;margin:0 4px 0 14px;white-space:nowrap;font-size:17px}
+  .stepper .part{flex:none;align-self:center;margin:0 4px 0 14px;white-space:nowrap;font-size:22px}
   .stepper .part:first-child{margin-left:0}
 }
 /* short laptop screens: keep the stage controls compact so the 3D model keeps most of the panel */
