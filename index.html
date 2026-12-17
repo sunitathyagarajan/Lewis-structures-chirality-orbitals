@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-PCVGWNDL');</script>
+<!-- End Google Tag Manager -->
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script>try{var t=localStorage.getItem('igt-theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
+<title>Lewis Structures, Chirality &amp; Orbitals</title>
+<meta name="description" content="Interactive chemistry lessons with 3D molecular models: chirality, enantiomers, meso compounds, optical rotation and chiral transition-metal complexes.">
+<meta name="color-scheme" content="light dark">
+<style>
+:root{
+  --bg:#edf0f4; --surface:#ffffff; --ink:#16202b; --muted:#5a6775; --line:#d5dce5; --accent:#1f56c9;
+  --bond:#8e9cac; --h-edge:#aab5c1;
+  --display:Calibri, Carlito, "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --body:Calibri, Carlito, "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --mono:Calibri, Carlito, "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#0e1319; --surface:#151c24; --ink:#e2e8ef; --muted:#93a1b0; --line:#28333f; --accent:#7aa2ff;
+    --bond:#6f7e8e; --h-edge:#151c24;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#0e1319; --surface:#151c24; --ink:#e2e8ef; --muted:#93a1b0; --line:#28333f; --accent:#7aa2ff;
+  --bond:#6f7e8e; --h-edge:#151c24;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 var(--body);-webkit-font-smoothing:antialiased}
+main{max-width:980px;margin:0 auto;padding:28px 16px 56px}
+.topbar{display:flex;justify-content:flex-end;margin-bottom:22px}
+.kicker{font:500 11px/1 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+h1{font:600 clamp(30px,5vw,42px)/1.1 var(--display);margin:10px 0 12px;letter-spacing:-.01em}
+.lede{color:var(--muted);margin:0 0 8px;max-width:64ch}
+.sec{font:600 12px/1 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin:32px 0 12px}
+.lessons{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:14px}
+.lessons a{display:flex;flex-direction:column;align-items:center;gap:6px;height:100%;padding:18px 14px 16px;border:1px solid var(--line);border-radius:14px;background:var(--surface);color:inherit;text-decoration:none;transition:border-color .15s,transform .15s}
+.lessons a:hover,.lessons a:focus-visible,.tools a:hover,.tools a:focus-visible{border-color:var(--accent);transform:translateY(-2px)}
+.lessons a:focus-visible,.tools a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.lessons svg{display:block;width:100%;max-width:200px;height:auto;margin-bottom:4px}
+.lessons h2{font:600 19px/1.2 var(--display);margin:0;text-align:center}
+.pg{font:500 13px var(--mono);color:var(--muted)}
+.tools{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+.tools a{display:flex;gap:14px;align-items:flex-start;padding:16px 18px;border:1px solid var(--line);border-radius:14px;background:var(--surface);color:inherit;text-decoration:none;transition:border-color .15s,transform .15s}
+.tools svg{flex:none;width:40px;height:40px;color:var(--accent)}
+.tools b{display:block;font:600 17px/1.3 var(--display);margin-bottom:3px}
+.tools span{color:var(--muted);font-size:14.5px;line-height:1.45}
+.credits{color:var(--muted);font-size:14.5px;margin:36px 0 0}
+.credits a{color:var(--accent)}
+@media (max-width:560px){
+  main{padding-top:14px}
+  .lessons{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .lessons a{padding:12px 8px}
+  .lessons h2{font-size:15.5px}
+  .pg{font-size:12px}
+}
+@media (prefers-reduced-motion: reduce){ .lessons a,.tools a{transition:none} .lessons a:hover,.lessons a:focus-visible,.tools a:hover,.tools a:focus-visible{transform:none} }
+/* molecule drawings */
+.bd{stroke:var(--bond);stroke-width:5;stroke-linecap:round}
+.bd.thin{stroke-width:3.5}
+.bd.hair{stroke-width:1.6;opacity:.6}
+.h{stroke:var(--h-edge);stroke-width:1}
+</style>
+<link rel="stylesheet" href="assets/site.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Carlito:ital,wght,400;0,700;1,400;1,700&display=swap">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-PCVGWNDL"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <radialGradient id="gC" cx="35%" cy="30%" r="70%"><stop offset="0" stop-color="#97a3b0"/><stop offset="1" stop-color="#3b4550"/></radialGradient>
+    <radialGradient id="gH" cx="35%" cy="30%" r="70%"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c3ccd6"/></radialGradient>
+    <radialGradient id="gBr" cx="35%" cy="30%" r="70%"><stop offset="0" stop-color="#e0896f"/><stop offset="1" stop-color="#8a2f1d"/></radialGradient>
+    <radialGradient id="gCl" cx="35%" cy="30%" r="70%"><stop offset="0" stop-color="#9af0a8"/><stop offset="1" stop-color="#23943b"/></radialGradient>
+    <radialGradient id="gF" cx="35%" cy="30%" r="70%"><stop offset="0" stop-color="#e9ffb0"/><stop offset="1" stop-color="#86b52a"/></radialGradient>
+  </defs>
+</svg>
+<main>
+  <div class="topbar"><nav class="site-tools"><button class="theme-toggle" data-theme-toggle></button></nav></div>
+  <div class="kicker">General &amp; inorganic chemistry · 3D lessons</div>
+  <h1>Lewis Structures, Chirality &amp; Orbitals</h1>
+  <p class="lede">Hands-on lessons that pair interactive 3D molecular models with the explanation beside them. Rotate each model, compare it with its mirror image and test what you see.</p>
+
+  <h2 class="sec">Stereochemistry</h2>
+  <ul class="lessons">
+    <li>
+      <a href="chirality.html">
+        <svg viewBox="0 0 160 120" aria-hidden="true">
+          <line x1="80" y1="10" x2="80" y2="110" stroke="var(--muted)" stroke-width="1.6" stroke-dasharray="4 4"/>
+          <line class="bd thin" x1="44" y1="62" x2="58" y2="44"/>
+          <circle class="h" cx="58" cy="44" r="7" fill="url(#gH)" opacity=".8"/>
+          <line class="bd" x1="44" y1="62" x2="44" y2="24"/><line class="bd" x1="44" y1="62" x2="22" y2="84"/><line class="bd" x1="44" y1="62" x2="64" y2="90"/>
+          <circle cx="44" cy="62" r="11" fill="url(#gC)"/>
+          <circle cx="44" cy="22" r="14" fill="url(#gBr)"/><circle cx="22" cy="86" r="12" fill="url(#gCl)"/><circle cx="64" cy="92" r="10" fill="url(#gF)"/>
+          <line class="bd thin" x1="116" y1="62" x2="102" y2="44"/>
+          <circle class="h" cx="102" cy="44" r="7" fill="url(#gH)" opacity=".8"/>
+          <line class="bd" x1="116" y1="62" x2="116" y2="24"/><line class="bd" x1="116" y1="62" x2="138" y2="84"/><line class="bd" x1="116" y1="62" x2="96" y2="90"/>
+          <circle cx="116" cy="62" r="11" fill="url(#gC)"/>
+          <circle cx="116" cy="22" r="14" fill="url(#gBr)"/><circle cx="138" cy="86" r="12" fill="url(#gCl)"/><circle cx="96" cy="92" r="10" fill="url(#gF)"/>
+        </svg>
+        <h2>Chirality</h2><span class="pg">enantiomers · meso · Δ/Λ</span>
+      </a>
+    </li>
+  </ul>
+
+  <h2 class="sec">Related</h2>
+  <div class="tools">
+    <a href="https://sunitathyagarajan.github.io/interactive-group-theory/">
+      <svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="13" y="3" width="14" height="8" rx="2"/><path d="M20 11v6M20 17l-9 6M20 17l9 6"/><rect x="3" y="23" width="14" height="8" rx="2"/><rect x="23" y="23" width="14" height="8" rx="2"/><path d="M10 31v5M30 31v5"/></svg>
+      <div><b>Interactive Group Theory</b><span>Point groups, normal modes and IR/Raman selection rules, with the same 3D viewer.</span></div>
+    </a>
+  </div>
+</main>
+<script src="assets/site.js"></script>
+</body>
+</html>
