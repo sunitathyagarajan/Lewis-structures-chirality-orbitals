@@ -238,6 +238,16 @@ details.q p:last-child{margin-bottom:0}
   .atl{display:none}
   .lab{font-size:11px}
   .toggles .tg{min-height:28px}
+  /* single scrolling row of step pills: part headings become small inline labels, not full-width blank items */
+  .stepper .part{flex:none;align-self:center;margin:0 2px 0 10px;white-space:nowrap}
+  .stepper .part:first-child{margin-left:0}
+}
+/* short laptop screens: keep the stage controls compact so the 3D model keeps most of the panel */
+@media (min-width:901px) and (max-height:820px){
+  .st-bottom{inset:auto 10px 10px 10px;gap:6px}
+  .caption{font-size:13px;line-height:1.4;padding:6px 10px;max-height:5.8em;overflow-y:auto}
+  .opbar{gap:4px;padding:4px}
+  .sop{padding:3px 9px;font-size:12.5px;min-height:28px}
 }
 @media (max-width:560px){
   .card{padding:14px}

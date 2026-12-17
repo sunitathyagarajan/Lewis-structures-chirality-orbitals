@@ -438,7 +438,7 @@ function fcStart(i){
 }
 function fcClick(e){
   const b = e.target.closest('button'); if (!b || b.disabled) return;
-  const {cands} = fcData(), c = cands.find(x => x.id === FC.sel), st = c && (FC.atoms[c.id] ||= {q1:null, q2:null, done:false});
+  const {cands} = fcData(), c = cands.find(x => x.id === FC.sel), st = c && (FC.atoms[c.id] = FC.atoms[c.id] || {q1:null, q2:null, done:false});
   if (b.dataset.fcatom){ FC.sel = b.dataset.fcatom; fcStage(); fcRender(); return; }
   if (b.dataset.fq1 != null){ st.q1 = b.dataset.fq1 === 'true'; if (!c.info.tet) st.done = true; fcRender(); fcStage(); return; }
   if (b.dataset.fq2 != null){ st.q2 = b.dataset.fq2 === 'true'; st.done = true; fcRender(); fcStage(); return; }

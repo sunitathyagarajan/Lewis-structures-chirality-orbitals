@@ -150,7 +150,7 @@ const neighbours = (m, i) => m.bonds.filter(b => b[0] === i || b[1] === i).map(b
 /* ---------- symmetry finder (from point-groups.html) ---------- */
 function analyse(atoms){
   const P = atoms.map(a => a.p), Np = P.length, tol2 = .02**2;
-  const byEl = {}; atoms.forEach((a,i) => (byEl[a.el] ||= []).push(i));
+  const byEl = {}; atoms.forEach((a,i) => (byEl[a.el] = byEl[a.el] || []).push(i));
   const maps = M => {
     for (let i=0;i<Np;i++){
       const q = ap(M, P[i]); let ok = false;
